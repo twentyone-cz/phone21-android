@@ -32,6 +32,7 @@ pak tag `<upstream>-21p.<n>` a push.
 | `app/src/main/res/mipmap*`, splash drawables | ikony (PNG upstreamu smazány, `mipmap-anydpi` na `drawable/twentyone_launcher_foreground.xml`) | brand |
 | `app/src/main/res/navigation/assistant_nav_graph.xml` | startDestination | onboarding |
 | `app/src/main/assets/linphonerc_factory` | [ui]/[app] klíče | onboarding |
+| `app/src/main/assets/linphonerc_factory` | [net] `adaptive_rate_control=0`, `android_ignore_network_background_restriction=1` (21p.47; hodnoty z tohoto souboru přebíjí `.linphonerc` při každém startu) | hovory |
 | `app/src/main/assets/linphonerc_default` | vyprázdněné servery upstreamu (logy, soubory, kontrola aktualizací) | onboarding |
 | `app/src/main/AndroidManifest.xml` | SMS role, ConnectionService, VpnService | telecom/sms/vpn |
 | `app/src/main/res/navigation/main_nav_graph.xml` | cíl obrazovky tunelu | vpn |

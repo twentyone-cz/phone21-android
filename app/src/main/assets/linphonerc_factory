@@ -7,6 +7,10 @@
 [net]
 mtu=1300
 force_ice_disablement=0
+# fork: pevná délka paketu hlasu; přepínání 20/40/60/80 ms při zahlcení trhalo hlas do mobilní sítě
+adaptive_rate_control=0
+# fork: registrace i na pozadí na měřené síti se Spořičem dat (appka drží službu v popředí)
+android_ignore_network_background_restriction=1
 
 [rtp]
 accept_any_encryption=1
