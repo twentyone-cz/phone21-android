@@ -161,6 +161,8 @@
     <string name="twentyone_landing_subtitle">Připoj se ke svému miniserveru naskenováním QR kódu z jeho ovládání (záložka Telefon).</string>
     <string name="twentyone_landing_scan_qr">Naskenovat QR kód</string>
     <string name="twentyone_landing_manual">Zadat údaje ručně</string>
+    <string name="twentyone_local_network_needed">[P21-E10] Zapni aplikaci oprávnění „Místní síť“ a naskenuj QR kód znovu.</string>
+    <string name="twentyone_landing_connections">Konexe a diagnostika</string>
     <string name="twentyone_qr_joining">Připojuji telefon do privátní sítě…</string>
     <string name="twentyone_tunnel_notification_channel">Připojení k privátní síti</string>
     <string name="twentyone_tunnel_notification_title">&appName;</string>
@@ -188,6 +190,9 @@
     <string name="twentyone_tunnel_needs_login_no_code">QR kód najdeš v ovládání miniserveru na záložce Telefon.</string>
     <string name="twentyone_tunnel_logout">Odhlásit telefon ze sítě</string>
     <string name="twentyone_tunnel_web_login">Připojit přes Moji síť</string>
+    <string name="twentyone_web_login_waiting">Čekám na přihlašovací stránku. Otevře se sama v prohlížeči, obvykle do pár sekund.</string>
+    <string name="twentyone_web_login_link">Přihlašovací stránka je v prohlížeči. Přihlas se tam a telefon schval, tahle obrazovka se pak sama změní. Když se stránka neotevřela, klepni znovu na Připojit přes Moji síť.</string>
+    <string name="twentyone_web_login_failed">[P21-E8] Přihlašovací stránka nepřišla. Zkus to znovu, nebo telefon připoj QR kódem z ovládání miniserveru, které máš otevřené přes jeho adresu v síti. Co se stalo, je v Diagnostice.</string>
     <!-- fork: co appka ví o miniserveru v síti (tři stavy + nerozhodnuto) -->
     <string name="twentyone_tunnel_gateway_absent">Miniserver v síti není vidět.</string>
     <string name="twentyone_tunnel_gateway_no_exit">Miniserver je v síti, ale provoz ven zatím nepouští. Obvykle se to do půl minuty nastaví samo; když ne, zkontroluj v ovládání miniserveru (záložka Síť), že ukazuje „vše přes miniserver“ — když ne, zvol to tady znovu.</string>

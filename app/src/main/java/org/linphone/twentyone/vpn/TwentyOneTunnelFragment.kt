@@ -114,9 +114,10 @@ class TwentyOneTunnelFragment : Fragment() {
         val ok = result.resultCode == Activity.RESULT_OK
         when (what) {
             Pending.CONNECT, Pending.WEB_LOGIN -> if (ok) {
-                TsManager.startService()
                 if (what == Pending.WEB_LOGIN || needsNewCode() || TsManager.loggedIn.value != true) {
-                    TsManager.login(TsManager.prefs.controlUrl, null)
+                    TsManager.startAndLogin()
+                } else {
+                    TsManager.startService()
                 }
             } else {
                 Log.w("$TAG VPN permission was refused")
@@ -125,11 +126,12 @@ class TwentyOneTunnelFragment : Fragment() {
                 // VPN nebo ztraceného místa). Místo pro VPN se nebere.
                 org.linphone.twentyone.TwentyOneDiag.log(
                     "P21-TUN", "souhlas s VPN odmítnut — hovory pojedou vnitřním tunelem, přístup čeká na souhlas")
-                TsManager.startService(userInitiated = false)
-                TsModeController.onConsentMissing("souhlas s VPN odmítnut")
                 if (what == Pending.WEB_LOGIN || needsNewCode() || TsManager.loggedIn.value != true) {
-                    TsManager.login(TsManager.prefs.controlUrl, null)
+                    TsManager.startAndLogin(userInitiated = false)
+                } else {
+                    TsManager.startService(userInitiated = false)
                 }
+                TsModeController.onConsentMissing("souhlas s VPN odmítnut")
                 // trvale zapnutá jiná VPN: systém souhlas zamítne sám — říct proč
                 if (isAdded && !TsConsentActivity.explainRefusal(requireContext()) { }) {
                     toast(R.string.twentyone_system_access_refused)
@@ -389,6 +391,7 @@ class TwentyOneTunnelFragment : Fragment() {
         TsManager.networkPaused.observe(viewLifecycleOwner) { updateState() }
         TsManager.gatewayState.observe(viewLifecycleOwner) { updateState() }
         TsManager.slotLost.observe(viewLifecycleOwner) { updateState() }
+        TsManager.webLogin.observe(viewLifecycleOwner) { updateState() }
         // Věta o provozu ven se opírá o poslední stav sítě (je uzel opravdu
         // nasazený?) — bez tohohle pozorovatele by zůstala viset na tom, co
         // platilo při otevření obrazovky.
@@ -401,6 +404,13 @@ class TwentyOneTunnelFragment : Fragment() {
             TsManager.browseToUrl.value = null
             try {
                 startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                org.linphone.twentyone.TwentyOneDiag.log(
+                    "P21-TUN", "přihlašovací stránka předána prohlížeči")
+            } catch (e: SecurityException) {
+                // výchozí prohlížeč odkaz zvenku nepustí
+                org.linphone.twentyone.TwentyOneDiag.log(
+                    "P21-E14", "prohlížeč přihlašovací odkaz odmítl: %s".format(e.message ?: ""))
+                showLoginUrlDialog(url)
             } catch (e: android.content.ActivityNotFoundException) {
                 // telefon bez prohlížeče (na GrapheneOS jde vypnout) —
                 // neodchycená výjimka tady zabíjela celou aplikaci
@@ -711,8 +721,7 @@ class TwentyOneTunnelFragment : Fragment() {
             org.linphone.twentyone.TwentyOneDiag.log(
                 "P21-TUN", "telefon mimo síť — přihlášení přes Moji síť v prohlížeči (jen hovory, bez VPN)"
             )
-            TsManager.startService(userInitiated = false)
-            TsManager.login(TsManager.prefs.controlUrl, null)
+            TsManager.startAndLogin(userInitiated = false)
             return
         }
         confirmOtherVpn(onCancel = { takeoverDeclined(webLogin = true) }) { doWebLogin() }
@@ -726,9 +735,10 @@ class TwentyOneTunnelFragment : Fragment() {
     private fun takeoverDeclined(webLogin: Boolean) {
         org.linphone.twentyone.TwentyOneDiag.log(
             "P21-TUN", "převzetí místa nepotvrzeno — hovory pojedou vnitřním tunelem, přístup čeká na souhlas")
-        TsManager.startService(userInitiated = false)
         if (webLogin || needsNewCode() || TsManager.loggedIn.value != true) {
-            TsManager.login(TsManager.prefs.controlUrl, null)
+            TsManager.startAndLogin(userInitiated = false)
+        } else {
+            TsManager.startService(userInitiated = false)
         }
     }
 
@@ -742,8 +752,7 @@ class TwentyOneTunnelFragment : Fragment() {
             vpnPermission.launch(intent)
             return
         }
-        TsManager.startService()
-        TsManager.login(TsManager.prefs.controlUrl, null)
+        TsManager.startAndLogin()
     }
 
     private fun connect() {
@@ -755,9 +764,10 @@ class TwentyOneTunnelFragment : Fragment() {
             // vnitřní tunel: Připojit bez dialogu VPN a bez prepare()
             org.linphone.twentyone.TwentyOneDiag.log(
                 "P21-TUN", "připojení na pokyn uživatele — jen hovory, bez VPN")
-            TsManager.startService(userInitiated = false)
             if (TsManager.loggedIn.value != true) {
-                TsManager.login(TsManager.prefs.controlUrl, null)
+                TsManager.startAndLogin(userInitiated = false)
+            } else {
+                TsManager.startService(userInitiated = false)
             }
             return
         }
@@ -772,9 +782,10 @@ class TwentyOneTunnelFragment : Fragment() {
             pending = Pending.CONNECT
             vpnPermission.launch(intent)
         } else {
-            TsManager.startService()
             if (TsManager.loggedIn.value != true) {
-                TsManager.login(TsManager.prefs.controlUrl, null)
+                TsManager.startAndLogin()
+            } else {
+                TsManager.startService()
             }
         }
     }
@@ -946,6 +957,7 @@ class TwentyOneTunnelFragment : Fragment() {
         // kreditu a zpátky by ho pustil až nový kód).
         logoutButton?.visibility = if (needsCode) View.VISIBLE else View.GONE
         webLoginButton?.visibility = if (needsCode) View.VISIBLE else View.GONE
+        webLoginButton?.isEnabled = TsManager.webLogin.value != TsManager.WebLogin.WAITING
         systemAccessButton?.visibility = if (systemBlocked() && !needsCode) View.VISIBLE else View.GONE
 
         val address = TsManager.tailnetAddress.value
@@ -1002,6 +1014,12 @@ class TwentyOneTunnelFragment : Fragment() {
             }
         }
         if (needsCode) {
+            when (TsManager.webLogin.value) {
+                TsManager.WebLogin.WAITING -> return getString(R.string.twentyone_web_login_waiting)
+                TsManager.WebLogin.LINK -> return getString(R.string.twentyone_web_login_link)
+                TsManager.WebLogin.FAILED -> return getString(R.string.twentyone_web_login_failed)
+                else -> {}
+            }
             return getString(R.string.twentyone_tunnel_needs_login_hint) + "\n" +
                 getString(R.string.twentyone_tunnel_needs_login_no_code)
         }

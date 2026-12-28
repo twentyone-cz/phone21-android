@@ -82,6 +82,9 @@ import org.linphone.ui.sso.SingleSignOnActivity
 @UiThread
 class MainActivity : GenericActivity() {
     companion object {
+        /** fork: z úvodu průvodce rovnou na Konexe */
+        const val EXTRA_OPEN_CONNECTIONS = "TwentyOneOpenConnections"
+
         private const val TAG = "[Main Activity]"
 
         private const val DEFAULT_FRAGMENT_KEY = "default_fragment"
@@ -415,6 +418,7 @@ class MainActivity : GenericActivity() {
                 Log.w("$TAG No account found, showing Assistant activity")
                 coreContext.postOnMainThread {
                     try {
+                        if (openConnections(intent)) return@postOnMainThread
                         startActivity(Intent(this, AssistantActivity::class.java))
                     } catch (ise: IllegalStateException) {
                         Log.e("$TAG Can't start activity: $ise")
@@ -478,7 +482,43 @@ class MainActivity : GenericActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         Log.d("$TAG Handling new intent")
+        if (openConnections(intent)) return
         handleIntent(intent)
+        assistantIfNoAccount(intent)
+    }
+
+    /** fork: Konexe z úvodní obrazovky průvodce (telefon ještě bez účtu). */
+    private fun openConnections(intent: Intent): Boolean {
+        if (!intent.getBooleanExtra(EXTRA_OPEN_CONNECTIONS, false)) return false
+        intent.removeExtra(EXTRA_OPEN_CONNECTIONS)
+        try {
+            if (findNavController().currentDestination?.id != R.id.twentyOneTunnelFragment) {
+                findNavController().navigate(R.id.twentyOneTunnelFragment)
+            }
+        } catch (e: Exception) {
+            Log.e("$TAG Can't open connections: $e")
+        }
+        return true
+    }
+
+    /**
+     * fork: návrat do appky z plochy průvodce zavře (hlavní obrazovka je
+     * singleTask) a onCreate se znovu nespustí — bez účtu by člověk zůstal
+     * na prázdné aplikaci bez cesty ke QR. Stejně jako při startu tedy
+     * otevřít průvodce.
+     */
+    private fun assistantIfNoAccount(intent: Intent) {
+        if (intent.action != Intent.ACTION_MAIN || !intent.hasCategory(Intent.CATEGORY_LAUNCHER)) return
+        coreContext.postOnCoreThread { core ->
+            if (corePreferences.firstLaunch || core.accountList.isNotEmpty()) return@postOnCoreThread
+            coreContext.postOnMainThread {
+                try {
+                    startActivity(Intent(this, AssistantActivity::class.java))
+                } catch (ise: IllegalStateException) {
+                    Log.e("$TAG Can't start activity: $ise")
+                }
+            }
+        }
     }
 
     @SuppressLint("RtlHardcoded")

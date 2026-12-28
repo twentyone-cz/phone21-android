@@ -31,6 +31,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.linphone.LinphoneApplication.Companion.coreContext
+import org.linphone.BuildConfig
 import org.linphone.R
 import org.linphone.core.tools.Log
 import org.json.JSONObject
@@ -93,6 +94,9 @@ class TwentyOneDiagFragment : Fragment() {
         TsManager.transportUp.observe(viewLifecycleOwner) {
             renderNet(TsManager.netDiag.value)
         }
+        TsManager.webLogin.observe(viewLifecycleOwner) {
+            renderNet(TsManager.netDiag.value)
+        }
         TsRelay.relayInfo.observe(viewLifecycleOwner) {
             renderNet(TsManager.netDiag.value)
         }
@@ -127,7 +131,7 @@ class TwentyOneDiagFragment : Fragment() {
             val clipboard = requireContext()
                 .getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             clipboard.setPrimaryClip(
-                ClipData.newPlainText("Phone21 diagnostika", logView.text)
+                ClipData.newPlainText("Phone21 diagnostika", copyText())
             )
             Toast.makeText(requireContext(),
                 R.string.twentyone_diag_copied, Toast.LENGTH_SHORT).show()
@@ -226,8 +230,25 @@ class TwentyOneDiagFragment : Fragment() {
         }
     }
 
-    /** Řádky o režimu tunelu a relé vnitřního tunelu (bez tokenu). */
+    /** Všechno, co je potřeba k dohledání závady: verze, stav sítě i deník.
+     *  Dřív se kopíroval jen deník a stav sítě chyběl. */
+    private fun copyText(): String = buildString {
+        append("Phone21 ").append(BuildConfig.VERSION_NAME)
+            .append(", Android ").append(android.os.Build.VERSION.RELEASE)
+            .append(", ").append(android.os.Build.MANUFACTURER).append(' ').append(android.os.Build.MODEL)
+            .append("\n\n— síť —\n").append(netView.text.toString().trim())
+            .append("\n\n— deník —\n").append(logView.text)
+    }
+
+    /** Režim tunelu, co appka vidí ze sítě a jak dopadlo přihlášení. */
     private fun modeLines(): String {
+        val login = TsManager.loginView()
+        return tunnelLines() + "síť telefonu: " + TsManager.networkView() + "\n" +
+            if (login.isEmpty()) "" else "přihlášení: $login\n"
+    }
+
+    /** Řádky o režimu tunelu a relé vnitřního tunelu (bez tokenu). */
+    private fun tunnelLines(): String {
         val sb = StringBuilder()
         val mode = TsModeController.modeInUse()
         sb.append("režim: ").append(

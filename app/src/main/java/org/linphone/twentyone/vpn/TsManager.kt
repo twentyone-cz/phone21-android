@@ -170,6 +170,43 @@ object TsManager {
     @Volatile
     private var wantRunningPendingSeq = 0
 
+    /** Kolik přihlášení ještě nedoběhlo ke startu jádra. Do té doby se
+     *  WantRunning=true do jádra neposílá: jádro bez adresy koordinátora by
+     *  se na okamžik hlásilo na výchozí server předlohy (ověřeno 2026-12-28).
+     *  Dostane ho až ve startu spolu s adresou. Pod [loginLock]. */
+    private var loginsStarting = 0
+
+    /** Pořadí setWantRunning, které čeká na start přihlášení. */
+    private var deferredWantSeq = 0
+    private val loginLock = Any()
+
+    /** Přihlášení v prohlížeči z pohledu obrazovky Konexe. */
+    enum class WebLogin { IDLE, WAITING, LINK, FAILED }
+
+    val webLogin = MutableLiveData(WebLogin.IDLE)
+
+    /** Zrcadlo [webLogin] pro čtenáře mimo hlavní vlákno. */
+    @Volatile
+    private var webLoginNow = WebLogin.IDLE
+
+    /** Pořadí přihlášení: kontrola po 30 s nesmí soudit novější pokus. */
+    private val loginGen = java.util.concurrent.atomic.AtomicInteger(0)
+
+    @Volatile
+    private var loginSentAt = 0L
+
+    /** Pro které přihlášení už přišel odkaz do prohlížeče (0 = žádné). */
+    @Volatile
+    private var linkGen = 0
+
+    /** Poslední neúspěch přihlášení pro Diagnostiku. */
+    @Volatile
+    private var lastLoginReport = ""
+
+    /** Naposledy nahlášená potíž s výčtem rozhraní (ať je vidět i konec). */
+    @Volatile
+    private var interfacesTrouble = false
+
     /** Zrcadlo [slotLost] pro čtenáře mimo hlavní vlákno (viz TsPreferences.slotLost). */
     @Volatile
     private var slotLostNow = false
@@ -223,8 +260,32 @@ object TsManager {
     @Volatile
     private var appNetLinkProps: LinkProperties? = null
 
+    /** Síť, které patří [appNetLinkProps]. */
+    @Volatile
+    private var appNetLinkPropsOf: Network? = null
+
     @Volatile
     private var appNetIsVpn: Boolean? = null
+
+    /** Výchozí síť appky je CIZÍ VPN; null = zatím nevím / žádná síť. */
+    @Volatile
+    private var appNetForeignVpn: Boolean? = null
+
+    /** Síť, ke které patří [appNetForeignVpn]. */
+    @Volatile
+    private var appNetCapsOf: Network? = null
+
+    /** Naposledy jádru předané pravidlo pro adresy (skrývat ano/ne). */
+    private var addressHideServed: Boolean? = null
+    private val addressRuleLock = Any()
+
+    /** Čím jde výchozí síť appky (wifi, data, VPN); prázdné = žádná není. */
+    @Volatile
+    private var appNetKind = ""
+
+    /** Systém appce síť zakázal (blokace mimo VPN, úspora dat…). */
+    @Volatile
+    private var appNetBlocked = false
 
     /** Zrcadlo WantRunning je známé (uložené z minula, nebo už přišla
      *  notifikace jádra). */
@@ -349,6 +410,31 @@ object TsManager {
         }
 
         val ctx = TsAppContext(appContext)
+        ctx.systemNetwork = {
+            // systemNetLinkProps po ztrátě sítě zůstávají, platí jen s ní
+            if (internalNetSource) appNetLinkProps else systemNetLinkProps.takeIf { ctx.defaultNetwork != null }
+        }
+        ctx.addressRule = {
+            synchronized(addressRuleLock) {
+                currentAddressRule().also { addressHideServed = it.hide }
+            }
+        }
+        ctx.onInterfaceView = { view ->
+            // do deníku jen potíž a její konec, běžný stav ne; skrytá jediná
+            // adresa potíž není (systém síť zakázal, po povolení se vrátí)
+            val trouble = (!view.sees && view.hidden == 0) || view.fromSystem || view.errors.isNotEmpty()
+            if (trouble || interfacesTrouble) {
+                interfacesTrouble = trouble
+                org.linphone.twentyone.TwentyOneDiag.log(
+                    "P21-NET",
+                    if (view.sees) {
+                        "jádro tunelu síť vidí: ${view.text()}"
+                    } else {
+                        "jádro tunelu nevidí žádnou síť (přihlášení by jen čekalo): ${view.text()}"
+                    }
+                )
+            }
+        }
         tsAppContext = ctx
         TsNotifications.createChannel(appContext)
 
@@ -435,14 +521,18 @@ object TsManager {
                 ?: return null
             val network = cm.activeNetwork ?: return null
             val caps = cm.getNetworkCapabilities(network) ?: return null
-            if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return false
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                caps.ownerUid != Process.myUid()
-            } else {
-                !vpnActiveNow
-            }
+            isForeignVpn(caps)
         } catch (_: Exception) {
             null
+        }
+    }
+
+    private fun isForeignVpn(caps: NetworkCapabilities): Boolean {
+        if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            caps.ownerUid != Process.myUid()
+        } else {
+            !vpnActiveNow
         }
     }
 
@@ -649,106 +739,275 @@ object TsManager {
     fun backendState(): State = currentState
 
     /**
-     * Přihlásí uzel proti koordinátorovi. Klíč je jednorázový (preauth) —
-     * bez něj se použije interaktivní přihlášení v prohlížeči.
+     * Zapne tunel a přihlásí uzel proti koordinátorovi. Klíč je jednorázový
+     * (preauth) — bez něj se použije interaktivní přihlášení v prohlížeči.
+     * WantRunning dostane jádro až ve startu spolu s adresou koordinátora
+     * (viz [loginsStarting]). Opakované klepnutí bez klíče, dokud se čeká na
+     * odkaz, nové přihlášení nezačíná — zahodilo by to rozběhnuté.
      */
-    fun login(controlUrl: String, authKey: String?) {
-        worker.execute {
-            // Mapa sítě z minulého přihlášení už neplatí. Kdyby zůstala, dal
-            // by se z ní po načtení kódu z JINÉHO miniserveru vybrat protějšek
-            // původního zákazníka a jeho identifikátor by šel do předvoleb
-            // jádra — uzel, který v nové síti není, tam znamená černou díru.
-            // Do příchodu prvního statusu z nové sítě se nerozhoduje o ničem.
-            invalidateNetworkView()
-            val url = prefs.controlUrl
-            if (controlUrl.isNotEmpty() && !sameEndpoint(controlUrl, url)) {
-                Log.w("$TAG Ignoring requested endpoint [$controlUrl]")
+    fun startAndLogin(
+        authKey: String? = null,
+        userInitiated: Boolean = true,
+        controlUrl: String = prefs.controlUrl
+    ) {
+        val withKey = !authKey.isNullOrEmpty()
+        // pod zámkem: odkaz ze starého přihlášení nesmí přijít mezi nové
+        // číslo a nový stav (obrazovka by na odkaz čekala napořád)
+        val gen = synchronized(loginLock) {
+            if (!withKey && webLoginNow == WebLogin.WAITING) {
+                0
+            } else {
+                setWebLogin(if (withKey) WebLogin.IDLE else WebLogin.WAITING)
+                loginsStarting++
+                loginGen.incrementAndGet()
             }
-            Log.i("$TAG Logging in against [$url], pre-auth key ${if (authKey.isNullOrEmpty()) "absent" else "present"}")
-
-            // Sekvence PŘESNĚ podle upstreamu (IpnViewModel.login):
-            // 1) editPrefs vrátí KOMPLETNÍ prefs — částečný UpdatePrefs by
-            //    ostatní pole vynuloval; s klíčem se zároveň ruší LoggedOut
-            val masked = JSONObject()
-                .put("ControlURL", url)
-                .put("ControlURLSet", true)
-            if (!authKey.isNullOrEmpty()) {
-                masked.put("LoggedOut", false).put("LoggedOutSet", true)
-            }
-            val edited = callLocalApi("PATCH", "prefs", masked.toString().toByteArray())
-            if (edited == null) {
-                org.linphone.twentyone.TwentyOneDiag.log(
-                    "P21-E8", "úprava předvoleb tunelu selhala, endpoint=%s".format(url))
-                return@execute
-            }
-            val fullPrefs = try {
-                JSONObject(String(edited, Charsets.UTF_8))
-            } catch (e: Exception) {
-                org.linphone.twentyone.TwentyOneDiag.log(
-                    "P21-E8", "nečitelné předvolby tunelu: %s".format(e.message ?: ""))
-                return@execute
-            }
-            updateEndpointFromPrefs(fullPrefs)
-            fullPrefs.put("WantRunning", true)
-            wantRunningNow = true
-            // Do startu nesmí jít staré ID výstupního uzlu: po přihlášení
-            // k jiné síti by ukazovalo na neexistující uzel a jádro by
-            // vynutilo 0.0.0.0/0 do černé díry. Uzel se nasadí až srovnáním
-            // předvoleb, až budou známé protějšky.
-            fullPrefs.put("ExitNodeID", "")
-            fullPrefs.put("ExitNodeIP", "")
-
-            // 2) start s kompletními prefs (resetuje control client) + klíč
-            val options = JSONObject().put("UpdatePrefs", fullPrefs)
-            if (!authKey.isNullOrEmpty()) {
-                options.put("AuthKey", authKey)
-            }
-            if (callLocalApi("POST", "start", options.toString().toByteArray()) == null) {
-                Log.e("$TAG Failed to start tunnel session")
-                org.linphone.twentyone.TwentyOneDiag.log(
-                    "P21-E8", "start tunelu selhal, endpoint=%s".format(url))
-                return@execute
-            }
-            // Start prošel s prázdným ExitNodeID i ExitNodeIP, takže od téhle
-            // chvíle je to i to, proti čemu srovnání porovnává (notifikace
-            // předvoleb nemusí dorazit a staré ID by srovnání odradilo).
-            storedExitNodeId = ""
-            storedExitNodeIp = ""
-
-            // 3) login-interactive je POVINNÝ i s klíčem (upstream: "required
-            //    for both") — s klíčem neotevírá prohlížeč, jen spustí
-            //    registraci. Bez něj jádro klíč drží a NIKDY ho nepoužije
-            //    (přesně tak zůstal klíč z QR nevyužitý).
-            if (callLocalApi("POST", "login-interactive", null) == null) {
-                org.linphone.twentyone.TwentyOneDiag.log(
-                    "P21-E8", "spuštění přihlášení selhalo, endpoint=%s".format(url))
-                return@execute
-            }
-            org.linphone.twentyone.TwentyOneDiag.log(
-                "P21-TUN",
-                "přihlášení odesláno (klíč=%s)".format(
-                    if (authKey.isNullOrEmpty()) "ne" else "ano"))
-            // Registrace u koordinátora běží asynchronně — do deníku se musí
-            // dostat i výsledek, jinak ztracený klíč nezanechá žádnou stopu
-            // (přesně to se stalo: klíč vydán, nikdy nepoužit, deník mlčel).
-            poller.schedule({
-                // currentState/loggedInNow, ne LiveData.value: tenhle blok
-                // běží na plánovači, kde .value vrací hodnotu, kterou hlavní
-                // vlákno ještě nepřevzalo — a falešné E8 do deníku.
-                val st = currentState
-                // RUNNING = přihlášeno (příznak z notifikací umí přijít
-                // později a hlásil falešné E8, i když registrace proběhla)
-                if (!loggedInNow && st != State.RUNNING) {
-                    org.linphone.twentyone.TwentyOneDiag.log(
-                        "P21-E8",
-                        ("přihlášení do 30 s neproběhlo (stav=%s) — klíč se " +
-                            "nejspíš nedostal ke koordinátorovi").format(st))
-                } else {
-                    org.linphone.twentyone.TwentyOneDiag.log(
-                        "P21-TUN", "přihlášení potvrzeno (stav=%s)".format(st))
-                }
-            }, 30, TimeUnit.SECONDS)
         }
+        if (gen == 0) {
+            org.linphone.twentyone.TwentyOneDiag.log(
+                "P21-TUN", "přihlášení už běží, čeká se na odkaz — další nezačínám")
+            startService(userInitiated)
+            return
+        }
+        startService(userInitiated)
+        worker.execute {
+            var started = false
+            try {
+                started = runLogin(controlUrl, authKey, gen)
+            } finally {
+                releaseDeferredWant(started)
+                if (!started && !withKey) setWebLoginIf(gen, WebLogin.FAILED)
+            }
+        }
+    }
+
+    private fun setWebLogin(value: WebLogin) {
+        webLoginNow = value
+        webLogin.postValue(value)
+    }
+
+    /** Stav obrazovky jen pro přihlášení, které pořád platí. */
+    private fun setWebLoginIf(gen: Int, value: WebLogin) {
+        synchronized(loginLock) {
+            if (gen == loginGen.get()) setWebLogin(value)
+        }
+    }
+
+    /**
+     * Konec přihlašovací sekvence: odložené WantRunning už jádro má ze
+     * startu. Když start neprošel, NEposílá se dodatečně — adresu
+     * koordinátora jádro převezme jen ve startu a samotné WantRunning by ho
+     * přihlásilo na výchozí server předlohy. Místo toho se zrcadlo srovná
+     * s tím, co v jádru opravdu je.
+     */
+    private fun releaseDeferredWant(started: Boolean) {
+        val last = synchronized(loginLock) {
+            loginsStarting--
+            if (loginsStarting == 0 && wantRunningPendingSeq == deferredWantSeq) wantRunningPendingSeq = 0
+            loginsStarting == 0
+        }
+        if (started || !last) return
+        callLocalApi("GET", "prefs", null)?.let {
+            try {
+                noteWantRunning(JSONObject(String(it, Charsets.UTF_8)))
+            } catch (e: Exception) {
+                Log.e("$TAG Failed to parse tunnel prefs: $e")
+            }
+        }
+    }
+
+    /** true = jádro s přihlášením začalo. Jen na workeru. */
+    private fun runLogin(controlUrl: String, authKey: String?, gen: Int): Boolean {
+        // mezitím Odpojit nebo novější přihlášení: tohle už neplatí
+        if (gen != loginGen.get()) return false
+        // Mapa sítě z minulého přihlášení už neplatí. Kdyby zůstala, dal
+        // by se z ní po načtení kódu z JINÉHO miniserveru vybrat protějšek
+        // původního zákazníka a jeho identifikátor by šel do předvoleb
+        // jádra — uzel, který v nové síti není, tam znamená černou díru.
+        // Do příchodu prvního statusu z nové sítě se nerozhoduje o ničem.
+        invalidateNetworkView()
+        val url = prefs.controlUrl
+        if (controlUrl.isNotEmpty() && !sameEndpoint(controlUrl, url)) {
+            Log.w("$TAG Ignoring requested endpoint [$controlUrl]")
+        }
+        Log.i("$TAG Logging in against [$url], pre-auth key ${if (authKey.isNullOrEmpty()) "absent" else "present"}")
+
+        // Sekvence PŘESNĚ podle upstreamu (IpnViewModel.login):
+        // 1) editPrefs vrátí KOMPLETNÍ prefs — částečný UpdatePrefs by
+        //    ostatní pole vynuloval; s klíčem se zároveň ruší LoggedOut
+        val masked = JSONObject()
+            .put("ControlURL", url)
+            .put("ControlURLSet", true)
+        if (!authKey.isNullOrEmpty()) {
+            masked.put("LoggedOut", false).put("LoggedOutSet", true)
+        }
+        val edited = callLocalApi("PATCH", "prefs", masked.toString().toByteArray())
+        if (edited == null) {
+            org.linphone.twentyone.TwentyOneDiag.log(
+                "P21-E8", "úprava předvoleb tunelu selhala, endpoint=%s".format(url))
+            return false
+        }
+        val fullPrefs = try {
+            JSONObject(String(edited, Charsets.UTF_8))
+        } catch (e: Exception) {
+            org.linphone.twentyone.TwentyOneDiag.log(
+                "P21-E8", "nečitelné předvolby tunelu: %s".format(e.message ?: ""))
+            return false
+        }
+        updateEndpointFromPrefs(fullPrefs)
+        if (gen != loginGen.get()) return false
+        fullPrefs.put("WantRunning", true)
+        wantRunningNow = true
+        // Do startu nesmí jít staré ID výstupního uzlu: po přihlášení
+        // k jiné síti by ukazovalo na neexistující uzel a jádro by
+        // vynutilo 0.0.0.0/0 do černé díry. Uzel se nasadí až srovnáním
+        // předvoleb, až budou známé protějšky.
+        fullPrefs.put("ExitNodeID", "")
+        fullPrefs.put("ExitNodeIP", "")
+
+        // 2) start s kompletními prefs (resetuje control client) + klíč
+        val options = JSONObject().put("UpdatePrefs", fullPrefs)
+        if (!authKey.isNullOrEmpty()) {
+            options.put("AuthKey", authKey)
+        }
+        if (callLocalApi("POST", "start", options.toString().toByteArray()) == null) {
+            Log.e("$TAG Failed to start tunnel session")
+            org.linphone.twentyone.TwentyOneDiag.log(
+                "P21-E8", "start tunelu selhal, endpoint=%s".format(url))
+            return false
+        }
+        // Start prošel s prázdným ExitNodeID i ExitNodeIP, takže od téhle
+        // chvíle je to i to, proti čemu srovnání porovnává (notifikace
+        // předvoleb nemusí dorazit a staré ID by srovnání odradilo).
+        storedExitNodeId = ""
+        storedExitNodeIp = ""
+
+        // 3) login-interactive je POVINNÝ i s klíčem (upstream: "required
+        //    for both") — s klíčem neotevírá prohlížeč, jen spustí
+        //    registraci. Bez něj jádro klíč drží a NIKDY ho nepoužije
+        //    (přesně tak zůstal klíč z QR nevyužitý).
+        loginSentAt = android.os.SystemClock.elapsedRealtime()
+        if (callLocalApi("POST", "login-interactive", null) == null) {
+            org.linphone.twentyone.TwentyOneDiag.log(
+                "P21-E8", "spuštění přihlášení selhalo, endpoint=%s".format(url))
+            return false
+        }
+        org.linphone.twentyone.TwentyOneDiag.log(
+            "P21-TUN",
+            "přihlášení odesláno (klíč=%s)".format(
+                if (authKey.isNullOrEmpty()) "ne" else "ano"))
+        // Registrace u koordinátora běží asynchronně — do deníku se musí
+        // dostat i výsledek, jinak ztracený klíč nezanechá žádnou stopu
+        // (přesně to se stalo: klíč vydán, nikdy nepoužit, deník mlčel).
+        // Vlastní vlákno: zkouška spojení umí trvat desítky sekund a
+        // plánovač obsluhuje stav sítě.
+        poller.schedule({
+            Thread({ checkLogin(gen, !authKey.isNullOrEmpty(), url) }, "p21-login-check").start()
+        }, 30, TimeUnit.SECONDS)
+        return true
+    }
+
+    /** Kontrola 30 s po odeslání přihlášení. */
+    private fun checkLogin(gen: Int, withKey: Boolean, url: String) {
+        // currentState, ne LiveData.value: mimo hlavní vlákno .value vrací
+        // hodnotu, kterou hlavní vlákno ještě nepřevzalo. Samotný příznak
+        // loggedInNow nestačí: přihlášení klíčem ho nastaví už úpravou
+        // předvoleb, ještě než koordinátor odpoví.
+        fun done() = when (currentState) {
+            State.RUNNING, State.STARTING -> true
+            State.NO_STATE, State.NEEDS_LOGIN -> false
+            else -> loggedInNow
+        }
+        if (gen != loginGen.get()) return
+        if (done()) {
+            lastLoginReport = ""
+            org.linphone.twentyone.TwentyOneDiag.log(
+                "P21-TUN", "přihlášení potvrzeno (stav=%s)".format(currentState))
+            return
+        }
+        val status = callLocalApi("GET", "status", null)?.let {
+            try {
+                JSONObject(String(it, Charsets.UTF_8))
+            } catch (_: Exception) {
+                null
+            }
+        }
+        // Odkaz, jehož oznámení se ztratilo, má jádro pořád ve stavu.
+        val pendingUrl = status?.optString("AuthURL", "").orEmpty()
+        if (!withKey && linkGen != gen && pendingUrl.startsWith("http")) {
+            onLoginLink(pendingUrl, " (ze stavu jádra, oznámení nedorazilo)")
+        }
+        val health = ArrayList<String>()
+        status?.optJSONArray("Health")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val v = arr.optString(i, "")
+                if (v.isNotEmpty()) health.add(v)
+            }
+        }
+        val waiting = !withKey && linkGen == gen
+        if (!withKey && !waiting) setWebLoginIf(gen, WebLogin.FAILED)
+        val probe = if (waiting) null else probeCoordinator(url)
+        // zkouška trvá: mezitím se telefon mohl přihlásit, nebo začal nový pokus
+        if (gen != loginGen.get() || done()) return
+        val report = TsLoginReport.afterTimeout(
+            withKey, linkGen == gen, currentState.toString(), health, networkView(), probe)
+        lastLoginReport = report.diary
+        org.linphone.twentyone.TwentyOneDiag.log(report.code, report.diary)
+    }
+
+    /** Zkouška spojení stejnou cestou, jakou jde jádro: vnitřní režim
+     *  výchozí sítí appky, systémový sítí bez VPN. */
+    private fun probeCoordinator(url: String): TsReachability.Probe {
+        val network = if (internalNetSource) null else tsAppContext?.defaultNetwork
+        return try {
+            TsReachability.probe(
+                url,
+                resolve = { host ->
+                    (network?.getAllByName(host) ?: java.net.InetAddress.getAllByName(host)).toList()
+                },
+                newSocket = { network?.socketFactory?.createSocket() ?: java.net.Socket() }
+            )
+        } catch (e: Exception) {
+            TsReachability.Probe(false, TsReachability.shortError(e))
+        }
+    }
+
+    /** Přihlašovací odkaz od jádra. Do deníku bez adresy — nese žádost
+     *  o registraci telefonu. */
+    private fun onLoginLink(url: String, note: String) {
+        val first = synchronized(loginLock) {
+            val gen = loginGen.get()
+            val fresh = gen > 0 && linkGen != gen
+            linkGen = gen
+            if (webLoginNow != WebLogin.IDLE) setWebLogin(WebLogin.LINK)
+            fresh
+        }
+        if (first) {
+            val after = (android.os.SystemClock.elapsedRealtime() - loginSentAt) / 1000
+            org.linphone.twentyone.TwentyOneDiag.log(
+                "P21-TUN", "přihlašovací odkaz přišel po %d s%s".format(after, note))
+        }
+        browseToUrl.postValue(url)
+    }
+
+    /** Co appka vidí ze sítě — do deníku a Diagnostiky, bez adres. */
+    fun networkView(): String {
+        val view = tsAppContext?.interfaceView?.text() ?: "rozhraní zatím nečtena"
+        return "výchozí síť: %s%s; %s".format(
+            appNetKind.ifEmpty { "žádná" },
+            if (appNetBlocked) " (systém ji appce ZAKÁZAL)" else "",
+            view
+        )
+    }
+
+    /** Stav přihlášení a poslední neúspěch (Diagnostika); prázdné = nic. */
+    fun loginView(): String {
+        val now = when (webLoginNow) {
+            WebLogin.IDLE -> ""
+            WebLogin.WAITING -> "čeká se na přihlašovací odkaz"
+            WebLogin.LINK -> "odkaz přišel, čeká se na potvrzení v prohlížeči"
+            WebLogin.FAILED -> "přihlašovací odkaz nepřišel"
+        }
+        return listOf(now, lastLoginReport).filter { it.isNotEmpty() }.joinToString("\n  ")
     }
 
     fun logout() {
@@ -784,8 +1043,15 @@ object TsManager {
         } catch (e: Exception) {
             Log.e("$TAG Failed to persist WantRunning mirror: $e")
         }
-        val seq = wantRunningSeq.incrementAndGet()
-        wantRunningPendingSeq = seq
+        val seq = synchronized(loginLock) {
+            val s = wantRunningSeq.incrementAndGet()
+            wantRunningPendingSeq = s
+            if (wantRunning && loginsStarting > 0) {
+                deferredWantSeq = s
+                return
+            }
+            s
+        }
         worker.execute {
             val masked = JSONObject()
                 .put("WantRunning", wantRunning)
@@ -865,6 +1131,12 @@ object TsManager {
      * tunel převzala do vnitřního režimu) a STOP jen službě, která běží.
      */
     fun stopService() {
+        // rozběhnuté přihlášení se tím končí: žádná výzva ani falešné E8
+        synchronized(loginLock) {
+            loginGen.incrementAndGet()
+            setWebLogin(WebLogin.IDLE)
+        }
+        lastLoginReport = ""
         setWantRunning(false)
         TsRelay.stopInternal()
         if (TsVpnService.isRunning()) sendToService(TsVpnService::class.java, TsVpnService.ACTION_STOP)
@@ -1049,6 +1321,8 @@ object TsManager {
             }
             if (newState == State.RUNNING || newState == State.STARTING) {
                 browseToUrl.postValue(null)
+                if (webLoginNow != WebLogin.IDLE) setWebLogin(WebLogin.IDLE)
+                lastLoginReport = ""
             }
             // Přihlášení se odvozuje i ze stavu backendu: po serverovém
             // smazání uzlu zůstane příznak z Prefs viset na true a hlavní
@@ -1085,7 +1359,7 @@ object TsManager {
         if (notify.has("BrowseToURL") && !notify.isNull("BrowseToURL")) {
             val url = notify.getString("BrowseToURL")
             if (url.isNotBlank() && url != "null" && url.startsWith("http")) {
-                browseToUrl.postValue(url)
+                onLoginLink(url, "")
             }
         }
         if (notify.has("Prefs")) {
@@ -1892,6 +2166,37 @@ object TsManager {
         }
     }
 
+    /** Co z adres telefonu se teď smí hlásit. Rozhoduje hlášení systému o
+     *  výchozí síti; dokud žádné nepřišlo, přímý dotaz. */
+    private fun currentAddressRule(): TsAddressFilter.Rule {
+        var foreign = appNetForeignVpn ?: otherVpnState(appContext)
+        // do Androidu 10 se vlastní VPN pozná jen podle toho, že běží, a to
+        // může být až po hlášení systému
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R && vpnActiveNow) foreign = false
+        // vlastnosti sítě chodí po schopnostech: dokud jsou od předchozí
+        // sítě, není jméno rozhraní VPN známé
+        val vpnInterface = appNetLinkProps?.interfaceName
+            ?.takeIf { appNetCapsOf != null && appNetCapsOf == appNetLinkPropsOf }
+        return TsAddressFilter.rule(foreign, appNetBlocked, vpnInterface)
+    }
+
+    /** Pravidlo pro adresy je jiné, než podle jakého si je jádro naposledy
+     *  přečetlo: ať si je přečte znovu. */
+    private fun addressRuleChanged(): Boolean = synchronized(addressRuleLock) {
+        addressHideServed != null && addressHideServed != currentAddressRule().hide
+    }
+
+    private fun networkKind(caps: NetworkCapabilities): String {
+        val kinds = listOf(
+            NetworkCapabilities.TRANSPORT_VPN to "VPN",
+            NetworkCapabilities.TRANSPORT_WIFI to "wifi",
+            NetworkCapabilities.TRANSPORT_CELLULAR to "mobilní data",
+            NetworkCapabilities.TRANSPORT_ETHERNET to "kabel"
+        ).filter { caps.hasTransport(it.first) }.map { it.second }
+        return kinds.ifEmpty { listOf("jiná") }.joinToString("+") +
+            if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) "" else " bez ověřeného internetu"
+    }
+
     private fun monitorNetworkChanges() {
         internalNetSource = TsModeController.modeInUse() != TsModeController.Mode.SYSTEM
         val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -1899,13 +2204,33 @@ object TsManager {
         try {
             cm.registerDefaultNetworkCallback(
                 object : ConnectivityManager.NetworkCallback() {
+                    // „Blokovat připojení bez VPN“ u cizí VPN appka jinak
+                    // nezjistí; tohle je jediné, co jí systém řekne
+                    override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
+                        if (blocked == appNetBlocked) return
+                        appNetBlocked = blocked
+                        org.linphone.twentyone.TwentyOneDiag.log(
+                            "P21-NET",
+                            if (blocked) {
+                                "systém appce zakázal síť (blokace mimo VPN, úspora dat nebo zákaz pro aplikaci)"
+                            } else {
+                                "systém appce síť zase povolil"
+                            }
+                        )
+                        // při zákazu se veřejné adresy skryjí, po povolení vrátí
+                        pushNetworkToBackend()
+                    }
+
                     override fun onCapabilitiesChanged(
                         network: Network,
                         caps: NetworkCapabilities
                     ) {
+                        appNetKind = networkKind(caps)
                         val vpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
                         val before = appNetIsVpn
                         appNetIsVpn = vpn
+                        appNetForeignVpn = isForeignVpn(caps)
+                        appNetCapsOf = network
                         // Jiná VPN, kvůli které stupeň jede bez systémové
                         // VPN, zmizela z výchozí sítě. Žádné srovnání:
                         // často se jen přepojuje (výměna serveru, wifi ↔
@@ -1934,11 +2259,16 @@ object TsManager {
                         linkProperties: LinkProperties
                     ) {
                         appNetLinkProps = linkProperties
-                        if (internalNetSource) pushNetworkToBackend()
+                        appNetLinkPropsOf = network
+                        if (internalNetSource || addressRuleChanged()) pushNetworkToBackend()
                     }
 
                     override fun onLost(network: Network) {
                         appNetLinkProps = null
+                        appNetLinkPropsOf = null
+                        appNetForeignVpn = null
+                        appNetCapsOf = null
+                        appNetKind = ""
                     }
                 }
             )

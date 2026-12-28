@@ -302,7 +302,9 @@ object TsSipTransport {
             plainMediaWarned = false
         } else {
             revertMedia(core)
-            if (!plainMediaWarned) {
+            // jen podle běžícího relé: dokud neodpovědělo, platí výchozí „ne“
+            // a na čisté instalaci hláška mátla
+            if (!plainMediaWarned && TsRelay.currentInfo() != null) {
                 plainMediaWarned = true
                 TwentyOneDiag.log(
                     "P21-TUN", "relé nežádá šifrovaný hlas (starší knihovna) — hlas na 127.0.0.1 nešifrovaný")

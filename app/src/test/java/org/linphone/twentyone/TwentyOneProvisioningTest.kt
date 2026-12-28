@@ -6,6 +6,7 @@ package org.linphone.twentyone
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TwentyOneProvisioningTest {
@@ -42,9 +43,18 @@ class TwentyOneProvisioningTest {
     }
 
     @Test
+    fun remoteQrDoesNotNeedLocalNetworkPermission() {
+        assertFalse(TwentyOneProvisioning.needsLocalNetwork("http://100.64.0.99:8091/p/x#k=$key"))
+        assertTrue(TwentyOneProvisioning.needsLocalNetwork("http://192.168.0.56:8091/p/x"))
+        // rozhoduje adresa, ne klíč v QR
+        assertTrue(TwentyOneProvisioning.needsLocalNetwork("http://192.168.0.56:8091/p/x#k=$key"))
+    }
+
+    @Test
     fun redactHidesKey() {
         val shown = TwentyOneProvisioning.redact("linphone-config:http://h/p/x#k=$key")
         assertFalse(shown.contains(key))
-        assertEquals("linphone-config:http://h/p/x#k=…", shown)
+        // skrývá se i jednorázový token v cestě
+        assertEquals("linphone-config:http://h/p/…#k=…", shown)
     }
 }

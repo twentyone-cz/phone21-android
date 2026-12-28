@@ -178,6 +178,10 @@ object TwentyOneProvisioning {
         Regex("""<section name="auth_info_0">[\s\S]*?<entry name="username"[^>]*>([^<]+)</entry>""")
             .find(xml)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }
 
+    /** Potřebuje stažení z téhle adresy oprávnění Místní síť? Adresa
+     *  v privátní síti ne: jde tunelem, ne domácí sítí (QR na dálku). */
+    fun needsLocalNetwork(qrUrl: String): Boolean = !TsHttp.isPrivateNetworkUrl(splitJoinKey(qrUrl).first)
+
     /** Stáhne konfiguraci a aplikuje ji. Chyby hlásí voláním [onError]
      *  s krátkým lidským popisem — ten se zobrazí v hlášce. */
     fun fetchAndApply(qrUrl: String, onError: (String) -> Unit) {
@@ -212,7 +216,7 @@ object TwentyOneProvisioning {
         } catch (_: Exception) {
             ""
         }
-        if (!Compatibility.isAccessLocalNetworkPermissionGranted(
+        if (needsLocalNetwork(url) && !Compatibility.isAccessLocalNetworkPermissionGranted(
                 coreContext.context)) {
             TwentyOneDiag.log("P21-E10", "chybí oprávnění Místní síť, cíl=%s"
                 .format(target))
@@ -220,6 +224,14 @@ object TwentyOneProvisioning {
                 "nastavení aplikace zapni \u201eMístní síť\u201c, a když " +
                 "tam není, tak \u201eZařízení v okolí\u201c. Pak naskenuj " +
                 "QR znovu.")
+            // Na některých systémech se okno s žádostí neukáže a zbývá jen
+            // ruční přepnutí — otevřít ho hned, dokud je appka vidět.
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                android.widget.Toast.makeText(
+                    coreContext.context, org.linphone.R.string.twentyone_local_network_needed,
+                    android.widget.Toast.LENGTH_LONG).show()
+                TwentyOneDiag.openAppSettings(coreContext.context)
+            }
             return
         }
         // Adresa v privátní síti jde vždy tunelem (i bez klíče v QR) —

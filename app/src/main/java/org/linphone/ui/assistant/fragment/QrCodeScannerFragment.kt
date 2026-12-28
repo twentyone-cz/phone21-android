@@ -44,28 +44,6 @@ import org.linphone.ui.sso.SingleSignOnActivity
 @UiThread
 class QrCodeScannerFragment : GenericFragment() {
 
-    // fork: QR vede na stažení konfigurace z miniserveru v domácí síti —
-    // bez oprávnění „Místní síť" (Android 17) spojení tiše timeoutuje.
-    // Upstream si o něj říkal jen v ručním zadání účtu, QR cesta nikdy.
-    private val twentyOneLocalNetPermission = registerForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        org.linphone.core.tools.Log.i(
-            "[QR Scanner] ACCESS_LOCAL_NETWORK granted [$granted]")
-        if (!granted && isAdded) {
-            // systém žádost odbyl bez okna — jediná cesta je ruční přepnutí
-            org.linphone.twentyone.TwentyOneDiag.log(
-                "P21-E11", "žádost o Místní síť zamítnuta bez dialogu")
-            android.widget.Toast.makeText(
-                requireContext(),
-                "[P21-E11] Zapni aplikaci oprávnění \u201eMístní síť\u201c " +
-                    "(otevírám nastavení) a vrať se ke skenování.",
-                android.widget.Toast.LENGTH_LONG
-            ).show()
-            org.linphone.twentyone.TwentyOneDiag.openAppSettings(requireContext())
-        }
-    }
-
     companion object {
         private const val TAG = "[Qr Code Scanner Fragment]"
     }
@@ -99,11 +77,6 @@ class QrCodeScannerFragment : GenericFragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        if (!org.linphone.compatibility.Compatibility.isAccessLocalNetworkPermissionGranted(requireContext())) {
-            twentyOneLocalNetPermission.launch(
-                android.Manifest.permission.ACCESS_LOCAL_NETWORK
-            )
-        }
 
         binding.lifecycleOwner = viewLifecycleOwner
         binding.viewModel = viewModel

@@ -7,11 +7,13 @@ package org.linphone.twentyone.vpn
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import java.net.InetAddress
 import java.net.NetworkInterface
 import java.util.Collections
 import java.util.Locale
@@ -23,6 +25,7 @@ class TsAppContext(private val context: Context) : libtailscale.AppContext {
     companion object {
         private const val TAG = "[Tunnel Context]"
         private const val PREFS_FILE = "twentyone_tunnel"
+        private const val DEFAULT_MTU = 1500
 
         /** Odmítnuté vázání socketu se do deníku píše jednou za proces. */
         @Volatile
@@ -48,6 +51,10 @@ class TsAppContext(private val context: Context) : libtailscale.AppContext {
     @Volatile
     var platformDnsConfig: String = ""
 
+    /** Které adresy se jádru (a přes něj koordinátorovi) nedávají. */
+    @Volatile
+    var addressRule: () -> TsAddressFilter.Rule = { TsAddressFilter.Rule(hide = true) }
+
     private val prefs by lazy { openEncrypted(context, PREFS_FILE) }
 
     override fun log(tag: String, logLine: String) {
@@ -72,13 +79,9 @@ class TsAppContext(private val context: Context) : libtailscale.AppContext {
 
     override fun getSDKInt(): Long = Build.VERSION.SDK_INT.toLong()
 
+    /** Jméno zařízení v síti: výrobce a model. Předloha posílá název telefonu
+     *  z nastavení, a v něm lidé často mají svoje jméno. */
     override fun getDeviceName(): String {
-        android.provider.Settings.Global.getString(
-            context.contentResolver,
-            android.provider.Settings.Global.DEVICE_NAME
-        )?.let {
-            return it
-        }
         val manufacturer = Build.MANUFACTURER
         var model = Build.MODEL
         val idx = model.lowercase(Locale.getDefault()).indexOf(
@@ -102,42 +105,127 @@ class TsAppContext(private val context: Context) : libtailscale.AppContext {
 
     override fun getPlatformDNSConfig(): String = platformDnsConfig
 
+    /** Vlastnosti výchozí sítě, ze které jádro právě bere DNS (TsManager). */
+    @Volatile
+    var systemNetwork: () -> LinkProperties? = { null }
+
+    /** Co výčet rozhraní naposledy viděl (Diagnostika, deník). */
+    @Volatile
+    var interfaceView: TsReachability.IfaceView? = null
+        private set
+
+    /** Volá se při změně toho, jestli appka síť vidí, nebo jejích chyb. */
+    @Volatile
+    var onInterfaceView: (TsReachability.IfaceView) -> Unit = {}
+
     override fun getInterfacesAsJson(): String {
         val out = JSONArray()
+        val seen = ArrayList<TsReachability.Iface>()
+        val rule = addressRule()
+        var hidden = 0
+        // Chyby se nezahazují: bez rozhraní s adresou jádro usoudí, že telefon
+        // nemá síť, a přihlášení bez hlášky čeká.
+        val errors = ArrayList<String>()
         val interfaces = try {
-            Collections.list(NetworkInterface.getNetworkInterfaces())
+            NetworkInterface.getNetworkInterfaces()?.let { Collections.list(it) }.orEmpty()
         } catch (e: Exception) {
             Log.e("$TAG Failed to list network interfaces: $e")
-            return ""
+            errors.add("výčet: ${TsReachability.shortError(e)}")
+            emptyList()
         }
         for (nif in interfaces) {
-            try {
-                val addrs = JSONArray()
-                for (ia in nif.interfaceAddresses) {
-                    val host = ia.address?.hostAddress ?: continue
-                    addrs.put(
-                        JSONObject()
-                            .put("ip", host)
-                            .put("prefixLen", ia.networkPrefixLength.toInt())
-                    )
-                }
-                out.put(
-                    JSONObject()
-                        .put("name", nif.name)
-                        .put("index", nif.index)
-                        .put("mtu", nif.mtu)
-                        .put("up", nif.isUp)
-                        .put("broadcast", nif.supportsMulticast())
-                        .put("loopback", nif.isLoopback)
-                        .put("pointToPoint", nif.isPointToPoint)
-                        .put("multicast", nif.supportsMulticast())
-                        .put("addrs", addrs)
-                )
+            val name = nif.name ?: continue
+            // každý údaj zvlášť: chyba jednoho (rozhraní zrovna mizí) nesmí
+            // vzít celé rozhraní i s adresou
+            fun <T> read(what: String, fallback: T, block: () -> T): T = try {
+                block()
             } catch (e: Exception) {
-                continue
+                errors.add("$name $what: ${TsReachability.shortError(e)}")
+                fallback
+            }
+            val all = read("adresy", emptyList()) {
+                nif.interfaceAddresses.mapNotNull { ia ->
+                    ia.address?.let { it to ia.networkPrefixLength.toInt() }
+                }
+            }
+            val addresses = all.filterNot { rule.hides(name, it.first) }
+            hidden += all.size - addresses.size
+            val iface = TsReachability.Iface(
+                name,
+                up = read("stav", all.isNotEmpty()) { nif.isUp },
+                loopback = read("smyčka", name == "lo") { nif.isLoopback },
+                addresses = addresses.map { it.first }
+            )
+            val multicast = read("multicast", false) { nif.supportsMulticast() }
+            val pointToPoint = read("typ", false) { nif.isPointToPoint }
+            val mtu = read("mtu", DEFAULT_MTU) { nif.mtu }
+            seen.add(iface)
+            out.put(interfaceJson(iface, nif.index, mtu, multicast, pointToPoint, addresses))
+        }
+        var view = TsReachability.summarize(seen, errors, hidden = hidden)
+        if (!view.sees) {
+            // Výčet síť nevidí, ale systém appce výchozí síť dal: adresu
+            // vzít z ní. Bez ní by jádro čekalo, dokud se něco nezmění.
+            systemInterface(rule)?.let { (iface, json) ->
+                out.put(json)
+                seen.add(iface)
+                view = TsReachability.summarize(seen, errors, fromSystem = true, hidden = hidden)
+            }
+        }
+        val before = interfaceView
+        interfaceView = view
+        if (before == null || before.sees != view.sees || before.errors != view.errors ||
+            before.fromSystem != view.fromSystem || (before.hidden > 0) != (view.hidden > 0)
+        ) {
+            try {
+                onInterfaceView(view)
+            } catch (e: Exception) {
+                Log.w("$TAG Failed to report interfaces: $e")
             }
         }
         return out.toString()
+    }
+
+    private fun interfaceJson(
+        iface: TsReachability.Iface,
+        index: Int,
+        mtu: Int,
+        multicast: Boolean,
+        pointToPoint: Boolean,
+        addresses: List<Pair<InetAddress, Int>>
+    ): JSONObject {
+        val addrs = JSONArray()
+        for ((address, prefix) in addresses) {
+            val host = address.hostAddress ?: continue
+            addrs.put(JSONObject().put("ip", host).put("prefixLen", prefix))
+        }
+        return JSONObject()
+            .put("name", iface.name)
+            .put("index", index)
+            .put("mtu", mtu)
+            .put("up", iface.up)
+            .put("broadcast", multicast)
+            .put("loopback", iface.loopback)
+            .put("pointToPoint", pointToPoint)
+            .put("multicast", multicast)
+            .put("addrs", addrs)
+    }
+
+    /** Rozhraní výchozí sítě podle systému, má-li použitelnou adresu. */
+    private fun systemInterface(rule: TsAddressFilter.Rule): Pair<TsReachability.Iface, JSONObject>? {
+        val lp = systemNetwork() ?: return null
+        val name = lp.interfaceName ?: return null
+        val addresses = lp.linkAddresses.mapNotNull { la -> la.address?.let { it to la.prefixLength } }
+            .filterNot { rule.hides(name, it.first) }
+        if (addresses.none { TsReachability.isUsable(it.first) }) return null
+        val iface = TsReachability.Iface(name, up = true, loopback = false, addresses = addresses.map { it.first })
+        val index = try {
+            android.system.Os.if_nametoindex(name)
+        } catch (_: Exception) {
+            0
+        }
+        val mtu = if (Build.VERSION.SDK_INT >= 29 && lp.mtu > 0) lp.mtu else DEFAULT_MTU
+        return iface to interfaceJson(iface, index, mtu, multicast = false, pointToPoint = false, addresses = addresses)
     }
 
     // Systémové politiky (MDM) nepoužíváme — Go strana čeká výjimku u nenastaveného klíče.

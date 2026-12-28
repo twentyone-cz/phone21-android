@@ -86,6 +86,7 @@ class TwentyOneConfigLinkActivity : AppCompatActivity() {
 
     private var url: String? = null
     private var decided = false
+    private var askedAt = 0L
 
     private val localNetPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -94,7 +95,7 @@ class TwentyOneConfigLinkActivity : AppCompatActivity() {
         if (granted) {
             fetch()
         } else {
-            TwentyOneDiag.log("P21-E11", "žádost o Místní síť zamítnuta bez dialogu (odkaz)")
+            TwentyOneDiag.log("P21-E11", "žádost o Místní síť %s (odkaz)".format(TwentyOneDiag.deniedHow(askedAt)))
             TwentyOneDiag.openAppSettings(this)
         }
         finish()
@@ -132,8 +133,11 @@ class TwentyOneConfigLinkActivity : AppCompatActivity() {
     }
 
     private fun proceed() {
-        if (!Compatibility.isAccessLocalNetworkPermissionGranted(this)) {
+        if (TwentyOneProvisioning.needsLocalNetwork(url.orEmpty()) &&
+            !Compatibility.isAccessLocalNetworkPermissionGranted(this)
+        ) {
             // bez „Místní síť“ Android spojení na miniserver tiše zahodí
+            askedAt = android.os.SystemClock.elapsedRealtime()
             localNetPermission.launch(android.Manifest.permission.ACCESS_LOCAL_NETWORK)
             return
         }

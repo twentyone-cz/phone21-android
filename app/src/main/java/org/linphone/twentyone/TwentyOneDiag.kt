@@ -88,6 +88,11 @@ object TwentyOneDiag {
         }
     }
 
+    /** Odmítl žádost o oprávnění člověk, nebo ji systém odbyl bez okna?
+     *  Okno nejde odklepnout rychleji než za zlomek vteřiny. */
+    fun deniedHow(askedAt: Long): String =
+        if (android.os.SystemClock.elapsedRealtime() - askedAt < 400) "zamítnuta bez dialogu" else "zamítnuta uživatelem"
+
     /** Oprávnění „Místní síť" nejde na některých systémech vyžádat oknem —
      *  jediná cesta je ruční přepnutí v nastavení aplikace. */
     fun openAppSettings(context: android.content.Context) {

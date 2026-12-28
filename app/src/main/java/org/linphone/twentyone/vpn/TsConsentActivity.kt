@@ -309,8 +309,7 @@ class TsConsentActivity : AppCompatActivity() {
                 "přihlašuji klíčem z QR bez souhlasu s VPN (vnitřní tunel)"
             }
         )
-        TsManager.startService(userInitiated = withConsent)
-        TsManager.login(controlUrl, authKey)
+        TsManager.startAndLogin(authKey, userInitiated = withConsent, controlUrl = controlUrl)
         // účet i síť jsou nastavené — teď má smysl říct si o běh na pozadí
         org.linphone.twentyone.TwentyOneBattery.offerOnce(this)
     }
