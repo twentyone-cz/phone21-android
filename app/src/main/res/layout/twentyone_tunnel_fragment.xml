@@ -56,6 +56,21 @@
             android:textColor="?attr/color_main2_600" />
 
         <TextView
+            android:id="@+id/tunnel_node_name"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:textSize="14sp"
+            android:textColor="?attr/color_main2_700" />
+
+        <Button
+            android:id="@+id/tunnel_node_name_change"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="@string/twentyone_node_name_change" />
+
+        <TextView
             android:id="@+id/tunnel_scope_label"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

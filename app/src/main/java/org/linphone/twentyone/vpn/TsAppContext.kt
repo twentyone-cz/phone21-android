@@ -16,7 +16,6 @@ import androidx.security.crypto.MasterKey
 import java.net.InetAddress
 import java.net.NetworkInterface
 import java.util.Collections
-import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
 import org.linphone.core.tools.Log
@@ -79,19 +78,20 @@ class TsAppContext(private val context: Context) : libtailscale.AppContext {
 
     override fun getSDKInt(): Long = Build.VERSION.SDK_INT.toLong()
 
-    /** Jméno zařízení v síti: výrobce a model. Předloha posílá název telefonu
-     *  z nastavení, a v něm lidé často mají svoje jméno. */
-    override fun getDeviceName(): String {
-        val manufacturer = Build.MANUFACTURER
-        var model = Build.MODEL
-        val idx = model.lowercase(Locale.getDefault()).indexOf(
-            manufacturer.lowercase(Locale.getDefault())
-        )
-        if (idx != -1) {
-            model = model.substring(idx + manufacturer.length).trim()
-        }
-        return "$manufacturer $model"
-    }
+    /** Název telefonu v síti (TsManager: vlastní, nebo název telefonu). */
+    @Volatile
+    var nodeName: () -> String = { TsNodeName.forNetwork(TsNodeName.ofPhone(context)) }
+
+    private val modelAnswered = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * Knihovna se ptá nejdřív jednou při startu na MODEL a pak pokaždé na
+     * název (libtailscale/backend.go, runBackend). Model si drží do konce
+     * procesu, takže by v něm po změně názvu zůstal ten původní; dostane
+     * proto jen obecný údaj.
+     */
+    override fun getDeviceName(): String =
+        if (modelAnswered.compareAndSet(false, true)) "Android" else nodeName()
 
     override fun getInstallSource(): String = ""
 

@@ -280,6 +280,12 @@
     <string name="twentyone_contacts_target_phone">adresáře telefonu</string>
     <string name="twentyone_contacts_target_auto_suffix">%s (automaticky)</string>
     <string name="twentyone_contacts_target_change">Změnit</string>
+    <string name="twentyone_node_name">Název v síti: %s</string>
+    <string name="twentyone_node_name_change">Změnit název</string>
+    <string name="twentyone_node_name_title">Název v síti</string>
+    <string name="twentyone_node_name_message">Pod tímhle názvem telefon najdeš v Mojí síti. Vidí ho i server sítě. Prázdné pole znamená název telefonu z nastavení.</string>
+    <string name="twentyone_node_name_save">Uložit</string>
+    <string name="twentyone_node_name_invalid">Název musí obsahovat aspoň jedno písmeno bez diakritiky nebo číslici.</string>
     <string name="twentyone_contacts_target_dialog_title">Kam ukládat nové kontakty</string>
     <string name="twentyone_contacts_target_option_auto">Automaticky</string>
     <string name="twentyone_contacts_target_option_phone">Jen do telefonu</string>

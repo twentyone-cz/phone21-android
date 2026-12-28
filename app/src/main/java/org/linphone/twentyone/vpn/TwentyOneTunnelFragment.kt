@@ -74,6 +74,7 @@ class TwentyOneTunnelFragment : Fragment() {
     private lateinit var stateView: TextView
     private lateinit var routeView: TextView
     private lateinit var addressView: TextView
+    private lateinit var nodeNameLabel: TextView
     private lateinit var scopeLabel: TextView
     // POZOR: v AppCompat/Material aktivitě se <Switch> v layoutu nafoukne jako
     // SwitchCompat, což NENÍ potomek android.widget.Switch — findViewById<Switch>
@@ -251,6 +252,12 @@ class TwentyOneTunnelFragment : Fragment() {
         // fork: kam se ukládají nové kontakty
         contactsLabel = view.findViewById(R.id.contacts_target_label)
         contactsHint = view.findViewById(R.id.contacts_target_hint)
+        nodeNameLabel = view.findViewById(R.id.tunnel_node_name)
+        view.findViewById<Button>(R.id.tunnel_node_name_change).setOnClickListener {
+            showNodeNameDialog()
+        }
+        updateNodeName()
+
         view.findViewById<Button>(R.id.contacts_target_change).setOnClickListener {
             showContactsTargetDialog()
         }
@@ -623,6 +630,44 @@ class TwentyOneTunnelFragment : Fragment() {
                 dialog.dismiss()
             }
             .show()
+    }
+
+    private fun updateNodeName() {
+        nodeNameLabel.text = getString(R.string.twentyone_node_name, TsManager.nodeName(requireContext()))
+    }
+
+    private fun showNodeNameDialog() {
+        val ctx = requireContext()
+        val input = android.widget.EditText(ctx).apply {
+            setSingleLine()
+            filters = arrayOf(android.text.InputFilter.LengthFilter(TsNodeName.MAX))
+            setText(TsPreferences(ctx).nodeName)
+            hint = TsNodeName.ofPhone(ctx)
+        }
+        val side = (20 * resources.displayMetrics.density).toInt()
+        val box = android.widget.FrameLayout(ctx).apply {
+            setPadding(side, 0, side, 0)
+            addView(input)
+        }
+        val dialog = android.app.AlertDialog.Builder(ctx)
+            .setTitle(R.string.twentyone_node_name_title)
+            .setMessage(R.string.twentyone_node_name_message)
+            .setView(box)
+            .setPositiveButton(R.string.twentyone_node_name_save, null)
+            .setNegativeButton(R.string.dialog_cancel, null)
+            .create()
+        dialog.show()
+        // až po show(): s neplatným názvem se okno nemá zavřít
+        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val name = input.text.toString().trim()
+            if (name.isNotEmpty() && !TsNodeName.isUsable(name)) {
+                input.error = getString(R.string.twentyone_node_name_invalid)
+            } else {
+                TsManager.setNodeName(ctx, name)
+                updateNodeName()
+                dialog.dismiss()
+            }
+        }
     }
 
     private fun showLoginUrlDialog(url: String) {

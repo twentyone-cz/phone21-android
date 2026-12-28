@@ -260,6 +260,9 @@ object TsManager {
     @Volatile
     private var appNetLinkProps: LinkProperties? = null
 
+    @Volatile
+    private var nodeNameChecked = false
+
     /** Síť, které patří [appNetLinkProps]. */
     @Volatile
     private var appNetLinkPropsOf: Network? = null
@@ -414,6 +417,7 @@ object TsManager {
             // systemNetLinkProps po ztrátě sítě zůstávají, platí jen s ní
             if (internalNetSource) appNetLinkProps else systemNetLinkProps.takeIf { ctx.defaultNetwork != null }
         }
+        ctx.nodeName = { TsNodeName.forNetwork(nodeName(appContext)) }
         ctx.addressRule = {
             synchronized(addressRuleLock) {
                 currentAddressRule().also { addressHideServed = it.hide }
@@ -726,6 +730,46 @@ object TsManager {
                 Log.e("$TAG Failed to persist WantRunning mirror: $e")
             }
             TsModeController.reconcile("WantRunning=%s".format(value))
+        }
+    }
+
+    /** Název telefonu v síti: vlastní, jinak název telefonu z nastavení. */
+    fun nodeName(context: Context): String =
+        TsPreferences(context).nodeName.ifEmpty { TsNodeName.ofPhone(context) }
+
+    /** Změní název telefonu v síti; prázdný = zpátky podle telefonu. */
+    fun setNodeName(context: Context, value: String) {
+        TsPreferences(context).nodeName = value.trim()
+        org.linphone.twentyone.TwentyOneDiag.log(
+            "P21-TUN", if (value.isBlank()) "název v síti: podle telefonu" else "název v síti: vlastní")
+        if (app != null) worker.execute { applyNodeName() }
+    }
+
+    /**
+     * Pošle název jádru; v síti se změní hned, bez nového přihlášení.
+     * Prázdná hodnota běžící název nemění, jen uvolní předvolbu — proto se
+     * u názvu podle telefonu posílá nejdřív on a pak prázdno. Od dalšího
+     * startu se jádro ptá appky samo ([TsAppContext.nodeName]).
+     */
+    private fun applyNodeName() {
+        val sent = patchHostname(TsNodeName.forNetwork(nodeName(appContext)))
+        if (sent && prefs.nodeName.isEmpty()) patchHostname("")
+    }
+
+    private fun patchHostname(name: String): Boolean =
+        callLocalApi(
+            "PATCH",
+            "prefs",
+            JSONObject().put("Hostname", name).put("HostnameSet", true)
+                .toString().toByteArray(Charsets.UTF_8)
+        ) != null
+
+    /** Jednou za start: změna, která se k jádru nedostala (neběželo). */
+    private fun noteNodeName(prefsObject: JSONObject) {
+        if (nodeNameChecked) return
+        nodeNameChecked = true
+        if (prefsObject.optString("Hostname", "") != TsNodeName.forNetwork(prefs.nodeName)) {
+            worker.execute { applyNodeName() }
         }
     }
 
@@ -1299,7 +1343,10 @@ object TsManager {
         // WantRunning PŘED stavem: posluchači stavu (připravenost) ho čtou
         // hned po doručení a úvodní notifikace nese obojí naráz.
         if (notify.has("Prefs")) {
-            notify.optJSONObject("Prefs")?.let { noteWantRunning(it) }
+            notify.optJSONObject("Prefs")?.let {
+                noteWantRunning(it)
+                noteNodeName(it)
+            }
         }
         if (notify.has("State")) {
             val newState = State.fromInt(notify.getInt("State"))

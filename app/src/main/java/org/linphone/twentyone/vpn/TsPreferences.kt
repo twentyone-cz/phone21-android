@@ -13,6 +13,7 @@ class TsPreferences(context: Context) {
         private const val KEY_TUNNEL_SCOPE = "tunnel_scope"
         private const val KEY_TUNNEL_ACCESS = "tunnel_access"
         private const val KEY_CONTACTS_SYNC = "contacts_sync_via_tunnel"
+        private const val KEY_NODE_NAME = "node_name"
         private const val KEY_GATEWAY_ADDRESS = "gateway_address"
         private const val KEY_GATEWAY_STABLE_ID = "gateway_stable_id"
         private const val KEY_ACCESS_TOKEN = "access_token"
@@ -74,6 +75,11 @@ class TsPreferences(context: Context) {
             }
         }
         set(value) = prefs.edit().putString(KEY_TUNNEL_ACCESS, value.name).apply()
+
+    /** Vlastní název telefonu v síti; prázdné = název telefonu z nastavení. */
+    var nodeName: String
+        get() = prefs.getString(KEY_NODE_NAME, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_NODE_NAME, value).apply()
 
     /** Pustit do privátní sítě i synchronizační aplikaci kontaktů. */
     var contactsSyncViaTunnel: Boolean
