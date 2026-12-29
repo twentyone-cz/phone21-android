@@ -39,6 +39,7 @@ import org.linphone.R
 import org.linphone.compatibility.Compatibility
 import org.linphone.core.tools.Log
 import org.linphone.databinding.AssistantActivityBinding
+import org.linphone.twentyone.TwentyOnePermissions
 import org.linphone.ui.GenericActivity
 import org.linphone.ui.assistant.fragment.PermissionsFragmentDirections
 import org.linphone.ui.sso.SingleSignOnActivity
@@ -113,7 +114,9 @@ class AssistantActivity : GenericActivity() {
         }
 
         (binding.root as? ViewGroup)?.doOnPreDraw {
-            if (!areAllPermissionsGranted()) {
+            // fork: souhrnná žádost jen jednou, dál se appka ptá, až když
+            // oprávnění potřebuje
+            if (!TwentyOnePermissions.introShown(this) && !areAllPermissionsGranted()) {
                 Log.w("$TAG Not all required permissions are granted, showing Permissions fragment")
                 val action = PermissionsFragmentDirections.actionGlobalPermissionsFragment()
                 binding.assistantNavContainer.findNavController().navigate(action)
@@ -145,10 +148,9 @@ class AssistantActivity : GenericActivity() {
             }
         }
 
-        val granted = Compatibility.hasFullScreenIntentPermission(this)
-        if (granted) {
-            Log.i("$TAG All permissions have been granted!")
-        }
-        return granted
+        // fork: zobrazení hovoru přes celou obrazovku není oprávnění z tohohle
+        // seznamu; když chybí, řekne to lišta na hlavní obrazovce
+        Log.i("$TAG All permissions have been granted!")
+        return true
     }
 }

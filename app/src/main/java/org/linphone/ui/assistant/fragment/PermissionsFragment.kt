@@ -35,6 +35,7 @@ import org.linphone.R
 import org.linphone.compatibility.Compatibility
 import org.linphone.core.tools.Log
 import org.linphone.databinding.AssistantPermissionsFragmentBinding
+import org.linphone.twentyone.TwentyOnePermissions
 import org.linphone.ui.GenericFragment
 import org.linphone.ui.assistant.AssistantActivity
 import org.linphone.ui.assistant.viewmodel.PermissionsViewModel
@@ -130,12 +131,10 @@ class PermissionsFragment : GenericFragment() {
             telecomManagerPermissionLauncher.launch(Manifest.permission.MANAGE_OWN_CALLS)
         }
 
-        if (!Compatibility.hasFullScreenIntentPermission(requireContext())) {
-            Log.w(
-                "$TAG Android 14 or newer detected & full screen intent permission hasn't been granted!"
-            )
-            Compatibility.requestFullScreenIntentPermission(requireContext())
-        }
+        // fork: ukázáno jednou stačí (i když odejde šipkou zpět). Nastavení
+        // hovoru přes celou obrazovku se samo neotvírá, nabízí ho lišta na
+        // hlavní obrazovce.
+        TwentyOnePermissions.setIntroShown(requireContext())
     }
 
     override fun onResume() {
@@ -200,6 +199,6 @@ class PermissionsFragment : GenericFragment() {
             }
 
         }
-        return Compatibility.hasFullScreenIntentPermission(requireContext())
+        return true
     }
 }

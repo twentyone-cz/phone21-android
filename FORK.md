@@ -41,7 +41,7 @@ pak tag `<upstream>-21p.<n>` a push.
 | `app/src/main/res/values/themes.xml` | průhledné téma pro souhlas s VPN | vpn |
 | `app/src/main/java/org/linphone/LinphoneApplication.kt` | jazyk aplikace = čeština; zápis pádů do deníku | brand/diagnostika |
 | `app/src/main/java/org/linphone/telecom/TelecomManager.kt` | tel: URI identita hovoru (TwentyOneCar) | auto |
-| `app/src/main/java/org/linphone/ui/main/MainActivity.kt` | ACTION_SENDTO → konverzace; migrace kontaktů v loadContacts; log záměru i odkazu bez klíče a bez tokenu v cestě; odkaz s konfigurací přes `TwentyOneConfigLinkActivity` (potvrzení); bez účtu návrat do průvodce, z průvodce na Konexi | sms/kontakty/provisioning/onboarding |
+| `app/src/main/java/org/linphone/ui/main/MainActivity.kt` | ACTION_SENDTO → konverzace; migrace kontaktů v loadContacts; log záměru i odkazu bez klíče a bez tokenu v cestě; odkaz s konfigurací přes `TwentyOneConfigLinkActivity` (potvrzení); bez účtu návrat do průvodce, z průvodce na Konexi; žádost o oznámení přes `PermissionAsk` | sms/kontakty/provisioning/onboarding |
 | `app/src/main/java/org/linphone/utils/PhoneNumberUtils.kt` | labelToType zveřejněn | kontakty |
 | `app/src/main/AndroidManifest.xml` | `<queries>` na synchronizační aplikaci, oprávnění pro běh na pozadí | kontakty/baterie |
 | `app/src/main/java/org/linphone/ui/main/contacts/viewmodel/ContactNewOrEditViewModel.kt` | uložení kontaktu do systémového adresáře | kontakty |
@@ -57,20 +57,21 @@ pak tag `<upstream>-21p.<n>` a push.
 | `app/src/main/java/org/linphone/core/tools/PushNotificationUtils.java` | NOVÝ: náhrada třídy SDK (rozhraní SDK 5.5.13) | bez Google |
 | `gradle/gradle-daemon-jvm.properties` | SMAZÁN (build systémovým JDK) | build |
 | `app/src/main/res/drawable/assistant_logo.xml`, `welcome_linphone_logo.xml` | vlastní grafika | brand |
-| `app/src/main/java/org/linphone/ui/assistant/AssistantActivity.kt` | cesta po oprávněních na náš úvod, zpět na úvodu | onboarding |
-| `app/src/main/java/org/linphone/ui/assistant/fragment/PermissionsFragment.kt`, `QrCodeScannerFragment.kt` | bez vlastní žádosti o Místní síť (ptá se úvod a odkaz zvenku) | onboarding |
+| `app/src/main/java/org/linphone/ui/assistant/AssistantActivity.kt` | cesta po oprávněních na náš úvod, zpět na úvodu; souhrnná žádost o oprávnění jen jednou (`TwentyOnePermissions`) | onboarding |
+| `app/src/main/java/org/linphone/ui/assistant/fragment/PermissionsFragment.kt`, `QrCodeScannerFragment.kt` | bez vlastní žádosti o Místní síť (ptá se úvod a odkaz zvenku); samo neotvírá nastavení hovoru přes celou obrazovku; fotoaparát přes `PermissionAsk` | onboarding |
 | `app/src/main/java/org/linphone/ui/assistant/viewmodel/QrCodeViewModel.kt` | stažení konfigurace vlastním kódem; log odkazu bez klíče | provisioning |
 | `app/src/main/java/org/linphone/ui/main/settings/viewmodel/AccountSettingsViewModel.kt` | po uložení `TsSipTransport.reapply` | vpn |
 | `app/src/main/java/org/linphone/ui/main/settings/viewmodel/SettingsViewModel.kt` | log adresy vzdálené konfigurace bez tokenu; ruční vzdálená konfigurace: webová adresa přes `TwentyOneProvisioning.fetchAndApply`, adresa v privátní síti se ukládá jen pod systémovou VPN (`mayStoreConfigUri`), `dropPrivateConfigUri` před startem jádra | provisioning |
 | `app/src/main/java/org/linphone/ui/assistant/viewmodel/ThirdPartySipAccountLoginViewModel.kt` | ruční účet bez připravené sítě | onboarding |
-| `app/src/main/java/org/linphone/ui/call/CallActivity.kt` | senzor přiblížení v `onPause` jen bez hovoru | hovory |
+| `app/src/main/java/org/linphone/ui/call/CallActivity.kt` | senzor přiblížení v `onPause` jen bez hovoru; žádost o mikrofon na začátku hovoru; hláška o fotoaparátu jen u videa | hovory |
 | `app/src/main/java/org/linphone/ui/main/settings/fragment/SettingsFragment.kt`, `res/layout/settings_fragment.xml` | řádky Konexe a Diagnostika | vpn/diagnostika |
 | `app/src/main/res/xml/data_extraction_rules.xml` | záloha aplikace vypnuta | bezpečnost |
 | `app/src/main/AndroidManifest.xml` | cleartext HTTP, `allowBackup=false` | provisioning/bezpečnost |
 | `app/src/main/AndroidManifest.xml` | TsConsentActivity bez přestavby při otočení (`configChanges`), přijímač odmetení upozornění „Hovory nechodí“ | vpn |
 | `app/src/main/AndroidManifest.xml` | služba `TsTunnelService` (vnitřní tunel; popředí `specialUse` s podtypem, `exported=false`, `stopWithTask=false`) | vpn |
 | `app/src/main/AndroidManifest.xml` | aktivita `TwentyOneConfigLinkActivity` (potvrzení odkazu s konfigurací, `exported=false`, průhledná) | provisioning |
-| `app/src/main/java/org/linphone/ui/call/viewmodel/CurrentCallViewModel.kt`, `res/layout/call_media_encryption_info.xml` | štítek „Šifrováno do miniserveru“ u hovoru přes privátní síť i při šifrování hlasu k relé; rozhodnutí a čekání na šifrování v `TwentyOneCallPrivacy` (`showsPrivateNetworkLabel`, `waitsForEncryption`), obecný štítek šifrování se při něm skrývá | hovory |
+| `app/src/main/java/org/linphone/ui/call/viewmodel/CurrentCallViewModel.kt`, `res/layout/call_media_encryption_info.xml` | štítek „Šifrováno do miniserveru“ u hovoru přes privátní síť i při šifrování hlasu k relé; rozhodnutí a čekání na šifrování v `TwentyOneCallPrivacy` (`showsPrivateNetworkLabel`, `waitsForEncryption`), obecný štítek šifrování se při něm skrývá; mikrofon povolený za hovoru (`microphoneGranted`) | hovory |
+| `app/src/main/java/org/linphone/notifications/NotificationsManager.kt` | `refreshInCallForegroundService`: typ služby po povolení mikrofonu za hovoru | hovory |
 | `app/src/main/java/org/linphone/ui/main/help/fragment/HelpFragment.kt` | řádek licence v Nápovědě otevře dialog s licencemi z APK (`TwentyOneLicenses`), ne web | licence |
 | `app/src/main/res/values/strings.xml` | vlastní texty `twentyone_*` (obrazovky, upozornění a hlášky forku) | vpn/sms/diagnostika/hovory/licence |
 

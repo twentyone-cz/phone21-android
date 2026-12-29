@@ -63,6 +63,8 @@ import org.linphone.R
 import org.linphone.compatibility.Compatibility
 import org.linphone.core.tools.Log
 import org.linphone.databinding.MainActivityBinding
+import org.linphone.twentyone.PermissionAsk
+import org.linphone.twentyone.TwentyOnePermissions
 import org.linphone.ui.GenericActivity
 import org.linphone.ui.assistant.AssistantActivity
 import org.linphone.ui.main.chat.fragment.ConversationsListFragmentDirections
@@ -119,14 +121,14 @@ class MainActivity : GenericActivity() {
         }
     }
 
-    private val postNotificationsPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { isGranted ->
-        if (isGranted) {
-            Log.i("$TAG POST_NOTIFICATIONS permission has been granted")
-            viewModel.updateMissingPermissionAlert()
-        } else {
-            Log.w("$TAG POST_NOTIFICATIONS permission has been denied!")
+    // fork: zeptat se vždy, do nastavení telefonu jen když systém okno neukáže
+    private val notificationsAsk = PermissionAsk(
+        this, Manifest.permission.POST_NOTIFICATIONS, { this }
+    ) { answer ->
+        when (answer) {
+            TwentyOnePermissions.Answer.GRANTED -> viewModel.updateMissingPermissionAlert()
+            TwentyOnePermissions.Answer.DENIED -> {}
+            TwentyOnePermissions.Answer.BLOCKED -> goToAndroidPermissionSettings()
         }
     }
 
@@ -224,13 +226,7 @@ class MainActivity : GenericActivity() {
 
         viewModel.askPostNotificationsPermissionEvent.observe(this) {
             it.consume {
-                if (ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.POST_NOTIFICATIONS)) {
-                    Log.w("$TAG Asking for POST_NOTIFICATIONS permission")
-                    postNotificationsPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                } else {
-                    Log.e("$TAG Permission request for POST_NOTIFICATIONS will be automatically denied, go to android app settings instead")
-                    goToAndroidPermissionSettings()
-                }
+                notificationsAsk.ask()
             }
         }
 

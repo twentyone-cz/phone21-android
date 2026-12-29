@@ -237,6 +237,7 @@ class TwentyOneDiagFragment : Fragment() {
             .append(", Android ").append(android.os.Build.VERSION.RELEASE)
             .append(", ").append(android.os.Build.MANUFACTURER).append(' ').append(android.os.Build.MODEL)
             .append("\n\n— síť —\n").append(netView.text.toString().trim())
+            .append("\n\n— ukončení appky —\n").append(TwentyOneExitInfo.recentText(requireContext()))
             .append("\n\n— deník —\n").append(logView.text)
     }
 

@@ -12,6 +12,7 @@ import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
 import androidx.annotation.RequiresApi
 import java.io.InputStream
 import java.text.SimpleDateFormat
@@ -76,16 +77,61 @@ object TwentyOneExitInfo {
         else -> false
     }
 
-    @RequiresApi(Build.VERSION_CODES.R)
-    private fun reasonName(reason: Int): String = when (reason) {
-        ApplicationExitInfo.REASON_CRASH -> "CRASH"
-        ApplicationExitInfo.REASON_CRASH_NATIVE -> "CRASH_NATIVE"
-        ApplicationExitInfo.REASON_ANR -> "ANR"
-        ApplicationExitInfo.REASON_SIGNALED -> "SIGNALED"
-        ApplicationExitInfo.REASON_LOW_MEMORY -> "LOW_MEMORY"
-        ApplicationExitInfo.REASON_DEPENDENCY_DIED -> "DEPENDENCY_DIED"
-        ApplicationExitInfo.REASON_OTHER -> "OTHER"
+    /** Čísla jsou z ApplicationExitInfo; novější důvody nemá starší systém
+     *  ani jako konstantu. */
+    fun reasonName(reason: Int): String = when (reason) {
+        1 -> "EXIT_SELF"
+        2 -> "SIGNALED"
+        3 -> "LOW_MEMORY"
+        4 -> "CRASH"
+        5 -> "CRASH_NATIVE"
+        6 -> "ANR"
+        7 -> "INITIALIZATION_FAILURE"
+        8 -> "PERMISSION_CHANGE"
+        9 -> "EXCESSIVE_RESOURCE_USAGE"
+        10 -> "USER_REQUESTED"
+        11 -> "USER_STOPPED"
+        12 -> "DEPENDENCY_DIED"
+        13 -> "OTHER"
+        14 -> "FREEZER"
+        15 -> "PACKAGE_STATE_CHANGE"
+        16 -> "PACKAGE_UPDATED"
         else -> "reason$reason"
+    }
+
+    /** Doba jako „3 h 12 min“; pod hodinu jen minuty. */
+    fun durationText(ms: Long): String {
+        val minutes = ms.coerceAtLeast(0) / 60_000
+        return if (minutes < 60) "$minutes min" else "${minutes / 60} h ${minutes % 60} min"
+    }
+
+    /**
+     * Kdy telefon naposledy startoval a všechna zapamatovaná ukončení appky,
+     * i ta, která se do deníku nepíšou (aktualizace, zásah uživatele nebo
+     * systému). Bez nich nejde poznat, jestli appka neběžela, nebo běžela
+     * a jen mlčela (výpadek 2026-12-29 10:00–11:12).
+     */
+    fun recentText(context: Context): String {
+        val stamp = SimpleDateFormat("dd.MM. HH:mm:ss", Locale.ROOT)
+        val up = SystemClock.elapsedRealtime()
+        val lines = mutableListOf(
+            "telefon zapnutý %s (před %s, z toho vzhůru %s)".format(
+                stamp.format(Date(System.currentTimeMillis() - up)),
+                durationText(up), durationText(SystemClock.uptimeMillis()))
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                am.getHistoricalProcessExitReasons(context.packageName, 0, 0).forEach {
+                    lines += "%s  %s %s".format(
+                        stamp.format(Date(it.timestamp)), reasonName(it.reason),
+                        it.description?.take(120) ?: "").trim()
+                }
+            } catch (e: Exception) {
+                lines += "záznamy systému nejdou přečíst: ${e.javaClass.simpleName}"
+            }
+        }
+        return lines.joinToString("\n")
     }
 
     /** Jméno signálu rozhoduje o diagnóze: SIGABRT = abort běhového

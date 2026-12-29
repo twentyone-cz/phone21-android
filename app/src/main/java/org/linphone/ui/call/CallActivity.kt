@@ -20,6 +20,7 @@
 package org.linphone.ui.call
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Resources
@@ -57,6 +58,8 @@ import org.linphone.compatibility.Api28Compatibility
 import org.linphone.compatibility.Compatibility
 import org.linphone.core.tools.Log
 import org.linphone.databinding.CallActivityBinding
+import org.linphone.twentyone.PermissionAsk
+import org.linphone.twentyone.TwentyOnePermissions
 import org.linphone.ui.GenericActivity
 import org.linphone.ui.call.conference.fragment.ActiveConferenceCallFragmentDirections
 import org.linphone.ui.call.conference.fragment.ConferenceLayoutMenuDialogFragment
@@ -99,14 +102,17 @@ class CallActivity : GenericActivity() {
         }
     }
 
-    private val requestRecordAudioPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { isGranted ->
-        if (isGranted) {
-            Log.i("$TAG RECORD_AUDIO permission has been granted, un-muting microphone")
-            callViewModel.toggleMuteMicrophone()
-        } else {
-            Log.e("$TAG RECORD_AUDIO permission has been denied")
+    // fork: mikrofon si říká hovor sám (viz askMicrophoneForCall), nejen
+    // klepnutí na ikonu
+    private var microphoneAskedByTap = false
+    private val microphoneAsk = PermissionAsk(
+        this, Manifest.permission.RECORD_AUDIO, { this }
+    ) { answer ->
+        when {
+            answer == TwentyOnePermissions.Answer.GRANTED -> callViewModel.microphoneGranted()
+            answer == TwentyOnePermissions.Answer.BLOCKED && microphoneAskedByTap ->
+                goToAndroidPermissionSettings()
+            else -> warnNoMicrophone()
         }
     }
 
@@ -240,13 +246,8 @@ class CallActivity : GenericActivity() {
 
         callViewModel.requestRecordAudioPermission.observe(this) {
             it.consume {
-                if (ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.RECORD_AUDIO)) {
-                    Log.w("$TAG Asking for RECORD_AUDIO permission")
-                    requestRecordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                } else {
-                    Log.i("$TAG Permission request for RECORD_AUDIO will be automatically denied, go to android app settings instead")
-                    goToAndroidPermissionSettings()
-                }
+                microphoneAskedByTap = true
+                microphoneAsk.ask()
             }
         }
 
@@ -290,12 +291,14 @@ class CallActivity : GenericActivity() {
             it.consume {
                 val action = OutgoingCallFragmentDirections.actionGlobalOutgoingCallFragment()
                 findNavController(R.id.call_nav_container).navigate(action)
+                askMicrophoneForCall()
             }
         }
 
         callsViewModel.goToActiveCallEvent.observe(this) {
             it.consume { singleCall ->
                 navigateToActiveCall(singleCall)
+                askMicrophoneForCall()
             }
         }
 
@@ -353,18 +356,8 @@ class CallActivity : GenericActivity() {
             callsViewModel.showTopBar.postValue(showTopBar)
         }
 
-        if (ActivityCompat.checkSelfPermission(
-                this,
-                Manifest.permission.RECORD_AUDIO
-            ) != PackageManager.PERMISSION_GRANTED
-        ) {
-            Log.e("$TAG RECORD_AUDIO permission isn't granted")
-            val message = R.string.call_audio_record_permission_not_granted_toast
-            val icon = R.drawable.warning_circle
-            showRedToast(getString(message), icon)
-        }
-
-        if (ActivityCompat.checkSelfPermission(
+        // fork: fotoaparát zajímá jen hovor s videem
+        if (callViewModel.isVideoEnabled.value == true && ActivityCompat.checkSelfPermission(
                 this,
                 Manifest.permission.CAMERA
             ) != PackageManager.PERMISSION_GRANTED
@@ -536,6 +529,34 @@ class CallActivity : GenericActivity() {
                 }
             }
         }
+    }
+
+    /**
+     * fork: kdo úvodní žádost přeskočil, dostane otázku na mikrofon tady,
+     * jednou za hovor. Na zamčeném telefonu ne: okno by se schovalo pod
+     * zámek a s ním i ovládání hovoru.
+     */
+    private fun askMicrophoneForCall() {
+        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        if (callViewModel.microphoneAsked) return
+        if (getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) {
+            warnNoMicrophone()
+            return
+        }
+        callViewModel.microphoneAsked = true
+        microphoneAskedByTap = false
+        microphoneAsk.ask()
+    }
+
+    private fun warnNoMicrophone() {
+        showRedToast(
+            getString(R.string.call_audio_record_permission_not_granted_toast),
+            R.drawable.warning_circle
+        )
     }
 
     private fun navigateToActiveCall(notInConference: Boolean) {

@@ -1,0 +1,163 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude Code <dev@cc>
+Date: Tue, 29 Dec 2026 10:10:43 +0000
+Subject: [PATCH 34/34] =?UTF-8?q?Soukrom=C3=AD:=20m=C3=ADstn=C3=AD=20adres?=
+ =?UTF-8?q?y=20telefonu=20se=20nikam=20nehl=C3=A1s=C3=AD?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Z adresy wifi by koordinátor poznal, kdy je uživatel doma. Přímé spojení
+s miniserverem naváže telefon sám, protože zná jeho adresy.
+
+Zástupná adresa 127.0.0.1:1 drží seznam neprázdný: prázdný se neposílá
+a koordinátor by si nechal adresy nahlášené starší verzí.
+---
+ libtailscale/backend.go                    |  4 ++
+ libtailscale/p21privacy/p21privacy.go      | 27 ++++++++
+ libtailscale/p21privacy/p21privacy_test.go | 80 ++++++++++++++++++++++
+ 3 files changed, 111 insertions(+)
+ create mode 100644 libtailscale/p21privacy/p21privacy.go
+ create mode 100644 libtailscale/p21privacy/p21privacy_test.go
+
+diff --git a/libtailscale/backend.go b/libtailscale/backend.go
+index 71ab3ab..e833554 100644
+--- a/libtailscale/backend.go
++++ b/libtailscale/backend.go
+@@ -17,6 +17,7 @@ import (
+ 	"sync"
+ 	"sync/atomic"
+ 
++	"github.com/tailscale/tailscale-android/libtailscale/p21privacy"
+ 	"tailscale.com/drive/driveimpl"
+ 	_ "tailscale.com/feature/condregister"
+ 	"tailscale.com/feature/taildrop"
+@@ -89,6 +90,9 @@ func start(dataDir, directFileRoot string, hwAttestationPref bool, appCtx AppCon
+ 		os.Setenv("HOME", dataDir)
+ 	}
+ 
++	// Phone21: before the backend starts, see the package comment.
++	p21privacy.HideLocalAddresses()
++
+ 	return newApp(dataDir, directFileRoot, hwAttestationPref, appCtx)
+ }
+ 
+diff --git a/libtailscale/p21privacy/p21privacy.go b/libtailscale/p21privacy/p21privacy.go
+new file mode 100644
+index 0000000..4b8218f
+--- /dev/null
++++ b/libtailscale/p21privacy/p21privacy.go
+@@ -0,0 +1,27 @@
++// Copyright (c) Phone21
++// SPDX-License-Identifier: BSD-3-Clause
++
++// Package p21privacy limits what the phone tells the coordination server
++// about its connection.
++package p21privacy
++
++import "tailscale.com/envknob"
++
++// Placeholder is advertised among the phone's endpoints. An empty list is
++// left out of the request, and the server then keeps the last addresses it
++// knows, including local ones reported by an older version of the app. A
++// peer that tries the placeholder only reaches its own loopback.
++const Placeholder = "127.0.0.1:1"
++
++// HideLocalAddresses keeps the addresses of the phone's own interfaces out of
++// the endpoints reported to the coordination server and to peers: from a
++// Wi-Fi address the server could tell when the user is at home.
++//
++// The direct path at home still works. The phone knows the miniserver's
++// addresses and starts the direct path itself, as soon as it sends anything.
++//
++// It must be called before the backend starts: the placeholder is read once.
++func HideLocalAddresses() {
++	envknob.Setenv("TS_DEBUG_OMIT_LOCAL_ADDRS", "true")
++	envknob.Setenv("TS_DEBUG_PRETENDPOINT", Placeholder)
++}
+diff --git a/libtailscale/p21privacy/p21privacy_test.go b/libtailscale/p21privacy/p21privacy_test.go
+new file mode 100644
+index 0000000..2bd0c74
+--- /dev/null
++++ b/libtailscale/p21privacy/p21privacy_test.go
+@@ -0,0 +1,80 @@
++// Copyright (c) Phone21
++// SPDX-License-Identifier: BSD-3-Clause
++
++package p21privacy
++
++import (
++	"slices"
++	"testing"
++	"time"
++
++	"tailscale.com/envknob"
++	"tailscale.com/health"
++	"tailscale.com/net/netmon"
++	"tailscale.com/tailcfg"
++	"tailscale.com/types/key"
++	"tailscale.com/util/eventbus/eventbustest"
++	"tailscale.com/util/usermetric"
++	"tailscale.com/wgengine/magicsock"
++)
++
++// advertised returns the endpoints a fresh connection reports.
++func advertised(t *testing.T) []tailcfg.Endpoint {
++	t.Helper()
++	bus := eventbustest.NewBus(t)
++	mon, err := netmon.New(bus, t.Logf)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer mon.Close()
++	var reg usermetric.Registry
++	got := make(chan []tailcfg.Endpoint, 100)
++	conn, err := magicsock.NewConn(magicsock.Options{
++		NetMon:            mon,
++		EventBus:          bus,
++		Metrics:           &reg,
++		Logf:              t.Logf,
++		HealthTracker:     health.NewTracker(bus),
++		DisablePortMapper: true,
++		EndpointsFunc:     func(eps []tailcfg.Endpoint) { got <- eps },
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer conn.Close()
++	conn.SetDERPMap(&tailcfg.DERPMap{})
++	if err := conn.SetPrivateKey(key.NewNode()); err != nil {
++		t.Fatal(err)
++	}
++	conn.SetNetworkUp(true)
++	conn.ReSTUN("test")
++	select {
++	case eps := <-got:
++		return eps
++	case <-time.After(10 * time.Second):
++		t.Fatal("no endpoints reported")
++		return nil
++	}
++}
++
++func local(ep tailcfg.Endpoint) bool { return ep.Type == tailcfg.EndpointLocal }
++
++// The switches belong to the tunnel library: after its update this test tells
++// whether they still exist and do what the app promises.
++func TestHideLocalAddresses(t *testing.T) {
++	HideLocalAddresses()
++
++	envknob.Setenv("TS_DEBUG_OMIT_LOCAL_ADDRS", "false")
++	if eps := advertised(t); !slices.ContainsFunc(eps, local) {
++		t.Skipf("this computer has no local address to hide: %v", eps)
++	}
++
++	HideLocalAddresses()
++	eps := advertised(t)
++	if slices.ContainsFunc(eps, local) {
++		t.Errorf("local address reported: %v", eps)
++	}
++	if !slices.ContainsFunc(eps, func(ep tailcfg.Endpoint) bool { return ep.Addr.String() == Placeholder }) {
++		t.Errorf("placeholder missing, the server would keep old addresses: %v", eps)
++	}
++}

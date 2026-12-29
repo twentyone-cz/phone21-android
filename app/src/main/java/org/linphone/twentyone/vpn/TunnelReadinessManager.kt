@@ -463,7 +463,10 @@ class TunnelReadinessManager {
                 TsManager.refreshSlotLostAlert(coreContext.context)
             }
             ready = available
-            coreContext.postOnCoreThread { reconcileAccounts(available, facts) }
+            coreContext.postOnCoreThread {
+                reconcileAccounts(available, facts)
+                TsSipNetwork.periodic(available)
+            }
             return
         }
         if (forced != null) {

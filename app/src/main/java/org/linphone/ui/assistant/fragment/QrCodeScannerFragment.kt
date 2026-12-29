@@ -26,9 +26,7 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.UiThread
-import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.navigation.fragment.findNavController
 import androidx.navigation.navGraphViewModels
@@ -36,6 +34,8 @@ import org.linphone.LinphoneApplication.Companion.coreContext
 import org.linphone.R
 import org.linphone.core.tools.Log
 import org.linphone.databinding.AssistantQrCodeScannerFragmentBinding
+import org.linphone.twentyone.PermissionAsk
+import org.linphone.twentyone.TwentyOnePermissions.Answer
 import org.linphone.ui.GenericActivity
 import org.linphone.ui.GenericFragment
 import org.linphone.ui.assistant.viewmodel.QrCodeViewModel
@@ -54,15 +54,15 @@ class QrCodeScannerFragment : GenericFragment() {
         R.id.assistant_nav_graph
     )
 
-    private val requestPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { isGranted ->
-        if (isGranted) {
-            Log.i("$TAG CAMERA permission has been granted")
-            enableQrCodeVideoScanner()
-        } else {
-            Log.e("$TAG CAMERA permission has been denied, leaving this fragment")
-            goBack()
+    // fork: zeptat se vždy; do nastavení telefonu jen když systém okno
+    // neukáže (upstream tam poslal i toho, kdo úvod přeskočil)
+    private val cameraAsk = PermissionAsk(
+        this, Manifest.permission.CAMERA, { requireActivity() }
+    ) { answer ->
+        when (answer) {
+            Answer.GRANTED -> enableQrCodeVideoScanner()
+            Answer.DENIED -> goBack()
+            Answer.BLOCKED -> (requireActivity() as GenericActivity).goToAndroidPermissionSettings()
         }
     }
 
@@ -118,13 +118,8 @@ class QrCodeScannerFragment : GenericFragment() {
         }
 
         if (!isCameraPermissionGranted()) {
-            if (ActivityCompat.shouldShowRequestPermissionRationale(requireActivity(), Manifest.permission.CAMERA)) {
-                Log.w("$TAG CAMERA permission wasn't granted yet, asking for it now")
-                requestPermissionLauncher.launch(Manifest.permission.CAMERA)
-            } else {
-                Log.i("$TAG Permission request for CAMERA will be automatically denied, go to android app settings instead")
-                (requireActivity() as GenericActivity).goToAndroidPermissionSettings()
-            }
+            Log.w("$TAG CAMERA permission wasn't granted yet, asking for it now")
+            cameraAsk.ask()
         }
     }
 

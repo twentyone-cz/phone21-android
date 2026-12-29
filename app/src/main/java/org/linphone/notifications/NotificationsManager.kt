@@ -853,6 +853,14 @@ class NotificationsManager
         }
     }
 
+    /** fork: oprávnění se změnilo za hovoru, srovnat typ služby. */
+    @WorkerThread
+    fun refreshInCallForegroundService(call: Call) {
+        if (getNotifiableForCall(call).notificationId == currentInCallServiceNotificationId) {
+            startInCallForegroundService(call)
+        }
+    }
+
     @WorkerThread
     private fun startInCallForegroundService(call: Call) {
         val notifiable = getNotifiableForCall(call)

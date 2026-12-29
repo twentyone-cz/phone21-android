@@ -675,6 +675,30 @@ class CurrentCallViewModel
         }
     }
 
+    /** fork: hovor se na mikrofon už ptal (přežije otočení obrazovky). */
+    var microphoneAsked = false
+
+    /**
+     * fork: mikrofon povolený až za hovoru. Hovor ztlumený nebyl, jen tak
+     * vypadal, takže přepnutí by ho teprve ztlumilo. Služba na pozadí si
+     * musí o mikrofon říct znovu, jinak ho systém po odchodu z appky utne.
+     */
+    @UiThread
+    fun microphoneGranted() {
+        coreContext.postOnCoreThread {
+            if (::currentCall.isInitialized) {
+                val conference = currentCall.conference
+                if (conference != null) {
+                    conference.microphoneMuted = false
+                } else {
+                    currentCall.microphoneMuted = false
+                }
+                isMicrophoneMuted.postValue(false)
+                coreContext.notificationsManager.refreshInCallForegroundService(currentCall)
+            }
+        }
+    }
+
     @UiThread
     fun toggleMuteMicrophone() {
         if (ActivityCompat.checkSelfPermission(

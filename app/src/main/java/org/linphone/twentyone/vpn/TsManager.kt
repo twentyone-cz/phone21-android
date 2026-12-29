@@ -2266,6 +2266,8 @@ object TsManager {
                         )
                         // při zákazu se veřejné adresy skryjí, po povolení vrátí
                         pushNetworkToBackend()
+                        // volací knihovna si povolení sama nevšimne
+                        TsSipNetwork.onBlockedChanged(appContext, blocked)
                     }
 
                     override fun onCapabilitiesChanged(

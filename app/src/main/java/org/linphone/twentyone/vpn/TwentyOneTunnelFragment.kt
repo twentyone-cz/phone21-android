@@ -32,6 +32,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.Fragment
 import androidx.navigation.fragment.findNavController
 import com.google.android.material.button.MaterialButton
+import org.linphone.LinphoneApplication.Companion.coreContext
 import org.linphone.R
 import org.linphone.core.tools.Log
 import org.linphone.twentyone.car.CarCallLog
@@ -51,6 +52,17 @@ class TwentyOneTunnelFragment : Fragment() {
         private const val TAG_LOGOUT = "twentyone_tunnel_logout"
         private const val TAG_WEB_LOGIN = "twentyone_tunnel_web_login"
         private const val TAG_SYSTEM_ACCESS = "twentyone_tunnel_system_access"
+        private const val TAG_SCAN_QR = "twentyone_tunnel_scan_qr"
+
+        /** Telefon je v síti, ale chybí účet z miniserveru: „Připojuje se…“
+         *  by se tu točilo donekonečna, dál to pustí až QR kód. */
+        fun needsQr(
+            state: TsManager.State,
+            paused: Boolean,
+            noSlot: Boolean,
+            hasAccount: Boolean?
+        ): Boolean =
+            state == TsManager.State.RUNNING && !paused && !noSlot && hasAccount == false
 
         // rozepsaný souhlas s VPN přes otočení obrazovky
         private const val STATE_PENDING = "twentyone_pending_consent"
@@ -98,6 +110,10 @@ class TwentyOneTunnelFragment : Fragment() {
     private var hintView: TextView? = null
     private var logoutButton: Button? = null
     private var webLoginButton: Button? = null
+    private var scanQrButton: Button? = null
+
+    /** Je v appce účet z miniserveru? null = ještě nevím. */
+    private var hasAccount: Boolean? = null
     private var systemAccessButton: Button? = null
     private var syncSwitch: SwitchCompat? = null
 
@@ -506,6 +522,25 @@ class TwentyOneTunnelFragment : Fragment() {
                 )
             }
 
+        // v síti, ale bez účtu z miniserveru: rovnou nabídnout skener
+        scanQrButton = (column.findViewWithTag<View>(TAG_SCAN_QR) as? Button)
+            ?: MaterialButton(requireContext()).apply {
+                tag = TAG_SCAN_QR
+                setText(R.string.twentyone_landing_scan_qr)
+                visibility = View.GONE
+                setOnClickListener {
+                    startActivity(Intent(requireContext(), AssistantActivity::class.java))
+                }
+                column.addView(
+                    this,
+                    column.indexOfChild(toggleButton),
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = (8 * density).toInt() }
+                )
+            }
+
         // přihlášení v prohlížeči jako druhá cesta do sítě vedle QR kódu
         webLoginButton = (column.findViewWithTag<View>(TAG_WEB_LOGIN) as? Button)
             ?: MaterialButton(requireContext()).apply {
@@ -528,6 +563,7 @@ class TwentyOneTunnelFragment : Fragment() {
         hintView = null
         logoutButton = null
         webLoginButton = null
+        scanQrButton = null
         systemAccessButton = null
         syncSwitch = null
         super.onDestroyView()
@@ -555,6 +591,20 @@ class TwentyOneTunnelFragment : Fragment() {
             updateAccessViews()
             // jiná VPN se mohla mezitím zapnout/vypnout (věta pod stavem)
             updateState()
+        }
+        refreshAccount()
+    }
+
+    /** Účet přibývá v průvodci (jiná obrazovka), stačí tedy při návratu. */
+    private fun refreshAccount() {
+        coreContext.postOnCoreThread { core ->
+            val found = core.accountList.isNotEmpty()
+            coreContext.postOnMainThread {
+                if (hasAccount != found) {
+                    hasAccount = found
+                    if (isAdded && view != null) updateState()
+                }
+            }
         }
     }
 
@@ -963,9 +1013,12 @@ class TwentyOneTunnelFragment : Fragment() {
         val noSlot = mode == TsModeController.Mode.SYSTEM &&
             TsManager.slotLost.value == true && TsManager.vpnActive.value != true
 
+        val needsQr = needsQr(state, paused, noSlot, hasAccount)
+
         stateView.text = getString(
             when {
                 paused -> R.string.twentyone_tunnel_state_paused
+                needsQr -> R.string.twentyone_tunnel_state_needs_qr
                 noSlot && !needsCode -> R.string.twentyone_tunnel_state_stopped
                 // uzel je v síti, ale cesta k miniserveru (rozhraní / relé)
                 // ještě nestojí — hovory zatím nejdou
@@ -980,7 +1033,7 @@ class TwentyOneTunnelFragment : Fragment() {
 
         // Trasa se měří k bráně; při odříznutí není ke komu a věta o přímém
         // spojení by lhala, proto řádek zmizí celý.
-        routeView.visibility = if (state == TsManager.State.RUNNING && !paused && !noSlot) {
+        routeView.visibility = if (state == TsManager.State.RUNNING && !paused && !noSlot && !needsQr) {
             View.VISIBLE
         } else {
             View.GONE
@@ -993,7 +1046,11 @@ class TwentyOneTunnelFragment : Fragment() {
             }
         )
 
-        val hint = hintFor(state, paused, needsCode)
+        val hint = if (needsQr) {
+            getString(R.string.twentyone_tunnel_needs_qr_hint)
+        } else {
+            hintFor(state, paused, needsCode)
+        }
         hintView?.visibility = if (hint == null) View.GONE else View.VISIBLE
         if (hint != null) hintView?.text = hint
 
@@ -1002,6 +1059,7 @@ class TwentyOneTunnelFragment : Fragment() {
         // kreditu a zpátky by ho pustil až nový kód).
         logoutButton?.visibility = if (needsCode) View.VISIBLE else View.GONE
         webLoginButton?.visibility = if (needsCode) View.VISIBLE else View.GONE
+        scanQrButton?.visibility = if (needsQr) View.VISIBLE else View.GONE
         webLoginButton?.isEnabled = TsManager.webLogin.value != TsManager.WebLogin.WAITING
         systemAccessButton?.visibility = if (systemBlocked() && !needsCode) View.VISIBLE else View.GONE
 

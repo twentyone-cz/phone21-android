@@ -4,7 +4,8 @@
 [tailscale-android](https://github.com/tailscale/tailscale-android)
 (BSD-3-Clause) ve verzi `1.104.7-tfb3b9b296-g226f029a3` (commit `226f029a3`)
 a záplat v adresáři `patches/`: tunel uvnitř aplikace bez systémové VPN
-a místní relé na 127.0.0.1 pro hovory a přístup k miniserveru.
+a místní relé na 127.0.0.1 pro hovory a přístup k miniserveru. Místní adresy
+telefonu se koordinátorovi ani protějškům nehlásí (`libtailscale/p21privacy`).
 
 Sestavení:
 

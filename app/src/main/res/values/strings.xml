@@ -174,6 +174,8 @@
     <string name="twentyone_section_network">Privátní síť</string>
     <string name="twentyone_tunnel_state_connected">Připojeno</string>
     <string name="twentyone_tunnel_state_connecting">Připojuje se…</string>
+    <string name="twentyone_tunnel_state_needs_qr">Zbývá načíst QR kód z miniserveru</string>
+    <string name="twentyone_tunnel_needs_qr_hint">Telefon už je v privátní síti. Hovory a SMS začnou fungovat, až načteš QR kód z ovládání miniserveru (záložka Telefon).</string>
     <string name="twentyone_tunnel_state_needs_login">Telefon není v síti</string>
     <string name="twentyone_tunnel_state_stopped">Odpojeno</string>
     <string name="twentyone_tunnel_state_paused">Pozastaveno</string>

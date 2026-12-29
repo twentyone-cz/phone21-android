@@ -6,6 +6,7 @@
  */
 package org.linphone.twentyone
 
+import android.app.ApplicationExitInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -75,5 +76,30 @@ class TwentyOneExitInfoTest {
         assertEquals("SIGABRT", TwentyOneExitInfo.signalName(6))
         assertEquals("SIGSYS", TwentyOneExitInfo.signalName(31))
         assertEquals("sig42", TwentyOneExitInfo.signalName(42))
+    }
+
+    /** Čísla musí sedět na systém (přeložená konstanta), jinak by
+     *  Diagnostika tvrdila jiný důvod ukončení. */
+    @Test
+    fun reasonNamesMatchTheSystem() {
+        mapOf(
+            ApplicationExitInfo.REASON_EXIT_SELF to "EXIT_SELF",
+            ApplicationExitInfo.REASON_CRASH_NATIVE to "CRASH_NATIVE",
+            ApplicationExitInfo.REASON_ANR to "ANR",
+            ApplicationExitInfo.REASON_USER_REQUESTED to "USER_REQUESTED",
+            ApplicationExitInfo.REASON_USER_STOPPED to "USER_STOPPED",
+            ApplicationExitInfo.REASON_OTHER to "OTHER",
+            ApplicationExitInfo.REASON_FREEZER to "FREEZER",
+            ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE to "PACKAGE_STATE_CHANGE",
+            ApplicationExitInfo.REASON_PACKAGE_UPDATED to "PACKAGE_UPDATED"
+        ).forEach { (reason, name) -> assertEquals(name, TwentyOneExitInfo.reasonName(reason)) }
+        assertEquals("reason99", TwentyOneExitInfo.reasonName(99))
+    }
+
+    @Test
+    fun durationIsReadable() {
+        assertEquals("0 min", TwentyOneExitInfo.durationText(-5))
+        assertEquals("59 min", TwentyOneExitInfo.durationText(59 * 60_000L))
+        assertEquals("3 h 12 min", TwentyOneExitInfo.durationText(192 * 60_000L + 30_000))
     }
 }
